@@ -10,24 +10,35 @@ download scripts each had a gap that made a first install fail on a stock machin
   no ``git`` (a fresh Windows or Amazon Linux host) and installs whatever that
   branch holds today everywhere else.
 
-So the archive each script would have fetched is fetched here instead, through the
-gateway's verified download (``ctx.verified_download``: https only, a same-host
-redirect only, nothing visible until the exact size and sha256 match), into the
-app's data directory. Then the engine's OWN script builds the pack from that local
-file, inside the engine venv and the gateway's sandbox, through a fixed snippet
-that replaces only the script's one network step. The manifest the engine reads is
-therefore exactly what its script writes; only where the bytes come from changed.
+So the archive each script would have fetched is put in the app's data directory
+here instead, pinned by its sha256 and exact size:
+
+* the Material Symbols archive ships inside this app's own tree
+  (``bundled/material-symbols/``, Apache-2.0, with its LICENSE and NOTICE), so the
+  Material pack needs no network at all: it works offline and on a host that blocks
+  the public npm registry;
+* the AWS Architecture Icons zip comes through the gateway's verified download
+  (``ctx.verified_download``: https only, a same-host redirect only, nothing visible
+  until the exact size and sha256 match), from AWS's own host. The zip carries no
+  license, and AWS offers the set for drawing architecture diagrams with no grant to
+  redistribute it, so it is not bundled.
+
+Then the engine's OWN script builds the pack from that local file, inside the
+engine venv and the gateway's sandbox, through a fixed snippet that replaces only
+the script's one network step. The manifest the engine reads is therefore exactly
+what its script writes; only where the bytes come from changed.
 
 The finished pack is moved into the engine's user config dir (which survives an
 app update, unlike the engine tree) by :func:`relocate_pack`, which never removes
 the previous pack before the new one is in place (core issue #42577).
 
-Everything here is BLOCKING (network, a sandboxed child, file moves): it runs on
-the setup runner's worker thread, never on the event loop.
+Everything here is BLOCKING (a download, a sandboxed child, file copies and moves):
+it runs on the setup runner's worker thread, never on the event loop.
 """
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import logging
@@ -42,14 +53,22 @@ from . import _host, engine, paths
 logger = logging.getLogger("kirocrew.app.pptx-maker")
 
 
+#: This app's own tree, where a bundled archive ships.
+APP_TREE = Path(__file__).resolve().parent.parent
+
+
 @dataclass(frozen=True)
 class IconArchive:
-    """One pinned icon archive: where it is served, and the bytes accepted from there."""
+    """One pinned icon archive: where its bytes come from, and the bytes accepted."""
 
-    url: str
     sha256: str
     size: int
+    #: Its name in the app's data directory, where the engine's script reads it.
     filename: str
+    #: Where the verified download fetches it, for an archive that is not bundled.
+    url: str | None = None
+    #: Its path inside this app's tree, for an archive that ships with the app.
+    bundled: str | None = None
 
 
 #: The archive each engine script names, pinned by digest and exact length.
@@ -60,13 +79,13 @@ class IconArchive:
 #:
 #:     curl -sf -o icons.zip "$URL" && sha256sum icons.zip && wc -c < icons.zip
 #:
-#: ``material``: the npm release of the same repository's ``svg/400`` tree
-#: (``@material-symbols/svg-400``, Apache-2.0, published by the repository's own
-#: author). Its ``outlined/`` folder is the ``svg/400/outlined`` folder the engine's
-#: script clones, without needing ``git``. The digest was measured the same way,
-#: and the registry's own ``sha512`` integrity for that version matched the bytes.
-#: ``registry.npmjs.org`` serves the file itself, so the same-host redirect rule
-#: holds.
+#: ``material``: bundled. It is the published ``@material-symbols/svg-400`` 0.49.0
+#: archive of the same repository's ``svg/400`` tree (Apache-2.0, by the repository's
+#: own author), kept byte for byte. Its ``outlined/`` folder is the
+#: ``svg/400/outlined`` folder the engine's script clones, without needing ``git``.
+#: The digest was measured the same way, and the publisher's own ``sha512``
+#: integrity for that version matched the bytes. Shipping it means no package
+#: registry is ever asked, so no registry configuration or credential is read either.
 ARCHIVES: dict[str, IconArchive] = {
     "aws": IconArchive(
         url=(
@@ -79,10 +98,10 @@ ARCHIVES: dict[str, IconArchive] = {
         filename="aws-architecture-icons.zip",
     ),
     "material": IconArchive(
-        url="https://registry.npmjs.org/@material-symbols/svg-400/-/svg-400-0.49.0.tgz",
         sha256="6ff7b8727baecc57c5e0f83e969d440e8fe5dde82ac279b02c98d6c45e67d113",
         size=1_939_520,
         filename="material-symbols-svg-400-0.49.0.tgz",
+        bundled="bundled/material-symbols/material-symbols-svg-400-0.49.0.tgz",
     ),
 }
 
@@ -109,7 +128,7 @@ _AWS_SNIPPET = (
 
 # The Material script's network step is two `git` calls: a sparse clone into a temp
 # dir, then `sparse-checkout set svg/400/outlined`. The stand-in answers the clone by
-# writing that folder from the verified npm archive (its `package/outlined/*.svg`
+# writing that folder from the verified Material archive (its `package/outlined/*.svg`
 # members, each name and size checked, nothing else extracted) and refuses any other
 # command, so `main()` then reads the same folder it would have cloned.
 _MATERIAL_SNIPPET = (
@@ -157,7 +176,8 @@ def archive_dir() -> Path:
     """Where the verified archives are kept, inside the app's data directory.
 
     Kept after a pack is built, so a re-run or a re-build after an engine update needs
-    no second download; each use re-checks the file's digest first.
+    no second download or copy; each use re-checks the file's digest first. A bundled
+    archive is copied here too, so the sandboxed build reads only the data directory.
     """
     return paths.app_root() / "vendor" / "icon-sources"
 
@@ -182,14 +202,18 @@ def _matches(path: Path, archive: IconArchive) -> bool:
 
 
 def fetch_archive(source: str, log: list[str]) -> tuple[Path | None, str]:
-    """The verified archive for *source*, downloading it when absent: ``(path, error)``."""
+    """The verified archive for *source* in the data directory: ``(path, error)``.
+
+    A bundled archive is copied from this app's own tree, with no network. Any other
+    is fetched through the verified download when it is not already in place.
+    """
     archive = ARCHIVES[source]
     folder = archive_dir()
     dest = folder / archive.filename
     if _matches(dest, archive):
-        log.append(f"[{source}] using the verified archive already downloaded")
+        log.append(f"[{source}] using the verified archive already in place")
         return dest, ""
-    if os.environ.get(SKIP_DOWNLOAD_ENV) == "1":
+    if archive.bundled is None and os.environ.get(SKIP_DOWNLOAD_ENV) == "1":
         return None, f"{SKIP_DOWNLOAD_ENV}=1 — the {source} icon download was skipped"
     try:
         folder.mkdir(parents=True, exist_ok=True)
@@ -198,10 +222,39 @@ def fetch_archive(source: str, log: list[str]) -> tuple[Path | None, str]:
         dest.unlink(missing_ok=True)
     except OSError as exc:
         return None, f"cannot prepare {folder}: {exc}"
+    if archive.bundled is not None:
+        return _copy_bundled(source, archive, dest, log)
     log.append(f"[{source}] downloading {archive.size // 1024} KB…")
-    ok, error = _host.verified_download(dest, archive.url, sha256=archive.sha256, size=archive.size)
+    ok, error = _host.verified_download(
+        dest, archive.url or "", sha256=archive.sha256, size=archive.size
+    )
     if not ok:
         return None, f"the {source} icon download was refused: {error}"
+    return dest, ""
+
+
+def _copy_bundled(
+    source: str, archive: IconArchive, dest: Path, log: list[str]
+) -> tuple[Path | None, str]:
+    """Copy the archive shipped in this app's tree to *dest*, checked before and after."""
+    shipped = APP_TREE / (archive.bundled or "")
+    if not _matches(shipped, archive):
+        return None, (
+            f"the {source} icon archive that ships with PPTX Maker is missing or damaged "
+            f"at {shipped}: it must be {archive.size} bytes with sha256 {archive.sha256}. "
+            "Update or reinstall PPTX Maker"
+        )
+    staged = dest.with_name(f"{dest.name}.{os.urandom(4).hex()}.part")
+    try:
+        shutil.copyfile(shipped, staged)
+        if not _matches(staged, archive):
+            raise OSError(0, "the copy does not match the archive it was copied from")
+        _host.replace_with_retry(staged, dest)
+    except OSError as exc:
+        with contextlib.suppress(OSError):
+            staged.unlink(missing_ok=True)
+        return None, f"cannot copy the {source} icon archive into {dest.parent}: {exc}"
+    log.append(f"[{source}] using the copy that ships with PPTX Maker")
     return dest, ""
 
 

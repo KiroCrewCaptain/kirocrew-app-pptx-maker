@@ -129,7 +129,7 @@
         "hint_update_kirocrew": "这个 Kiro Crew 版本太旧，无法完成这一步。请更新 Kiro Crew，然后选择“重试”。",
         "hint_sandbox": "PPTX Maker 只在 Kiro Crew 的沙箱里运行引擎，而沙箱在这里无法启动。请解决上面显示的原因，然后选择“重试”。",
         "hint_disk": "请在那个磁盘上至少腾出 {{need}}，然后选择“重试”。",
-        "hint_network": "请确认这台电脑可以访问 codeload.github.com、pypi.org、d1.awsstatic.com 和 registry.npmjs.org，然后选择“重试”。",
+        "hint_network": "请确认这台电脑可以访问 codeload.github.com、pypi.org 和 d1.awsstatic.com，然后选择“重试”。",
         "hint_uv_missing": "Kiro Crew 的安装缺少 uv 工具。请重新安装 Kiro Crew，然后选择“重试”。",
         "hint_retry": "请选择“重试”。如果再次失败，上面的消息会说明原因。",
         "hint_rebuild": "请选择“重试”：PPTX Maker 会重建引擎的运行环境并再次测试。",

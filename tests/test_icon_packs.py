@@ -189,18 +189,78 @@ class TestArchives:
     def test_each_archive_is_pinned_by_digest_and_length(self) -> None:
         assert set(icon_packs.ARCHIVES) == set(icon_packs.SOURCES) == {"aws", "material"}
         for archive in icon_packs.ARCHIVES.values():
-            assert archive.url.startswith("https://")
             assert len(archive.sha256) == 64 and int(archive.sha256, 16) >= 0
             assert archive.size > 0
-        assert icon_packs.ARCHIVES["material"].url.startswith(
-            "https://registry.npmjs.org/@material-symbols/svg-400/-/svg-400-"
+            # Exactly one source of bytes each.
+            assert (archive.url is None) != (archive.bundled is None)
+        assert icon_packs.ARCHIVES["aws"].url.startswith("https://d1.awsstatic.com/")
+
+    def test_the_material_archive_ships_with_the_app_and_matches_its_pin(self) -> None:
+        archive = icon_packs.ARCHIVES["material"]
+        assert archive.url is None
+        shipped = icon_packs.APP_TREE / archive.bundled
+        assert shipped.stat().st_size == archive.size == 1_939_520
+        assert hashlib.sha256(shipped.read_bytes()).hexdigest() == archive.sha256
+        # Its Apache-2.0 license and the notice travel beside it.
+        folder = shipped.parent
+        assert (folder / "LICENSE").read_text(encoding="utf-8").lstrip().startswith(
+            "Apache License"
         )
+        notice = (folder / "NOTICE").read_text(encoding="utf-8")
+        assert archive.sha256 in notice and "Apache License" in notice
+        with tarfile.open(shipped, "r:gz") as tar:
+            license_member = tar.extractfile("package/LICENSE")
+            assert license_member is not None
+            # LICENSE is that member, unchanged (line endings aside, for a Windows checkout).
+            assert license_member.read().replace(b"\r\n", b"\n") == (
+                folder / "LICENSE"
+            ).read_bytes().replace(b"\r\n", b"\n")
+
+    def test_no_package_registry_is_named_anywhere_in_the_backend(self) -> None:
+        """The Material pack needs no download, so nothing may ask a registry or read
+        its configuration (an ``.npmrc`` is a credential file the sandbox hides)."""
+        for module in (icon_packs.APP_TREE / "backend").glob("*.py"):
+            text = module.read_text(encoding="utf-8")
+            assert "registry.npmjs.org" not in text, module.name
+            assert ".npmrc" not in text, module.name
+
+    def test_the_bundled_archive_is_copied_with_no_download(self, app_ctx) -> None:
+        log: list[str] = []
+        archive = icon_packs.ARCHIVES["material"]
+        with mock.patch.object(_host, "verified_download") as fetch:
+            path, error = icon_packs.fetch_archive("material", log)
+        assert error == ""
+        assert path == icon_packs.archive_dir() / archive.filename
+        assert hashlib.sha256(path.read_bytes()).hexdigest() == archive.sha256
+        fetch.assert_not_called()
+        assert log == ["[material] using the copy that ships with PPTX Maker"]
+        assert not list(icon_packs.archive_dir().glob("*.part"))
+
+    def test_the_bundled_copy_ignores_the_download_switch(self, monkeypatch, app_ctx) -> None:
+        monkeypatch.setenv(icon_packs.SKIP_DOWNLOAD_ENV, "1")
+        path, error = icon_packs.fetch_archive("material", [])
+        assert error == "" and path is not None
+
+    def test_a_damaged_bundled_archive_says_so_and_downloads_nothing(
+        self, monkeypatch, tmp_path: Path, app_ctx
+    ) -> None:
+        monkeypatch.setattr(icon_packs, "APP_TREE", tmp_path)
+        archive = icon_packs.ARCHIVES["material"]
+        shipped = tmp_path / archive.bundled
+        shipped.parent.mkdir(parents=True)
+        shipped.write_bytes(b"not the archive")
+        with mock.patch.object(_host, "verified_download") as fetch:
+            path, error = icon_packs.fetch_archive("material", [])
+        assert path is None
+        assert "ships with PPTX Maker is missing or damaged" in error
+        assert archive.sha256 in error and "reinstall" in error
+        fetch.assert_not_called()
 
     def test_a_missing_archive_comes_through_the_verified_download(self, app_ctx) -> None:
         log: list[str] = []
-        archive = icon_packs.ARCHIVES["material"]
+        archive = icon_packs.ARCHIVES["aws"]
         with mock.patch.object(_host, "verified_download", return_value=(True, "")) as fetch:
-            path, error = icon_packs.fetch_archive("material", log)
+            path, error = icon_packs.fetch_archive("aws", log)
         assert error == ""
         assert path == icon_packs.archive_dir() / archive.filename
         fetch.assert_called_once_with(path, archive.url, sha256=archive.sha256, size=archive.size)
@@ -208,7 +268,10 @@ class TestArchives:
     def test_a_verified_archive_already_on_disk_is_reused(self, monkeypatch, app_ctx) -> None:
         data = b"pinned bytes"
         pinned = icon_packs.IconArchive(
-            "https://example.invalid/a.zip", hashlib.sha256(data).hexdigest(), len(data), "a.zip"
+            sha256=hashlib.sha256(data).hexdigest(),
+            size=len(data),
+            filename="a.zip",
+            url="https://example.invalid/a.zip",
         )
         monkeypatch.setitem(icon_packs.ARCHIVES, "aws", pinned)
         icon_packs.archive_dir().mkdir(parents=True)
@@ -221,7 +284,10 @@ class TestArchives:
     def test_a_corrupt_archive_on_disk_is_fetched_again(self, monkeypatch, app_ctx) -> None:
         data = b"pinned bytes"
         pinned = icon_packs.IconArchive(
-            "https://example.invalid/a.zip", hashlib.sha256(data).hexdigest(), len(data), "a.zip"
+            sha256=hashlib.sha256(data).hexdigest(),
+            size=len(data),
+            filename="a.zip",
+            url="https://example.invalid/a.zip",
         )
         monkeypatch.setitem(icon_packs.ARCHIVES, "aws", pinned)
         icon_packs.archive_dir().mkdir(parents=True)
@@ -235,13 +301,13 @@ class TestArchives:
         with mock.patch.object(
             _host,
             "verified_download",
-            return_value=(False, "HTTPS download failed: URLError from https://registry.npmjs.org"),
+            return_value=(False, "HTTPS download failed from https://d1.awsstatic.com: refused"),
         ):
-            path, error = icon_packs.fetch_archive("material", [])
+            path, error = icon_packs.fetch_archive("aws", [])
         assert path is None
         assert error == (
-            "the material icon download was refused: "
-            "HTTPS download failed: URLError from https://registry.npmjs.org"
+            "the aws icon download was refused: "
+            "HTTPS download failed from https://d1.awsstatic.com: refused"
         )
 
 

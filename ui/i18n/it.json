@@ -133,7 +133,7 @@
         "hint_update_kirocrew": "Questo Kiro Crew è troppo vecchio per questo passaggio. Aggiorna Kiro Crew, poi scegli Riprova.",
         "hint_sandbox": "PPTX Maker esegue il motore solo nella sandbox di Kiro Crew, e qui la sandbox non è riuscita ad avviarsi. Risolvi la causa indicata sopra, poi scegli Riprova.",
         "hint_disk": "Libera almeno {{need}} su quel disco, poi scegli Riprova.",
-        "hint_network": "Verifica che questo computer raggiunga codeload.github.com, pypi.org, d1.awsstatic.com e registry.npmjs.org, poi scegli Riprova.",
+        "hint_network": "Verifica che questo computer raggiunga codeload.github.com, pypi.org e d1.awsstatic.com, poi scegli Riprova.",
         "hint_uv_missing": "All’installazione di Kiro Crew manca lo strumento uv. Reinstalla Kiro Crew, poi scegli Riprova.",
         "hint_retry": "Scegli Riprova. Se non riesce di nuovo, il messaggio qui sopra spiega perché.",
         "hint_rebuild": "Scegli Riprova: PPTX Maker ricostruisce l’ambiente del motore e lo prova di nuovo.",

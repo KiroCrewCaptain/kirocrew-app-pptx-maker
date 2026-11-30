@@ -133,7 +133,7 @@
         "hint_update_kirocrew": "Este Kiro Crew é antigo demais para este passo. Atualize o Kiro Crew e depois escolha Tentar de novo.",
         "hint_sandbox": "O PPTX Maker só executa o motor dentro do ambiente isolado do Kiro Crew, e esse ambiente não conseguiu iniciar aqui. Corrija a causa mostrada acima e depois escolha Tentar de novo.",
         "hint_disk": "Liberte pelo menos {{need}} nesse disco e depois escolha Tentar de novo.",
-        "hint_network": "Verifique se este computador consegue chegar a codeload.github.com, pypi.org, d1.awsstatic.com e registry.npmjs.org e depois escolha Tentar de novo.",
+        "hint_network": "Verifique se este computador consegue chegar a codeload.github.com, pypi.org e d1.awsstatic.com e depois escolha Tentar de novo.",
         "hint_uv_missing": "Falta à instalação do Kiro Crew a ferramenta uv. Reinstale o Kiro Crew e depois escolha Tentar de novo.",
         "hint_retry": "Escolha Tentar de novo. Se voltar a falhar, a mensagem acima diz porquê.",
         "hint_rebuild": "Escolha Tentar de novo: o PPTX Maker reconstrói o ambiente do motor e testa-o outra vez.",

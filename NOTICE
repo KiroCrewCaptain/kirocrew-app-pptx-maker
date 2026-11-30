@@ -15,3 +15,10 @@ The presentation engine, spec-driven-presentation-maker (AWS Samples,
 MIT-0), is not part of this repository: the app downloads it on first use,
 at a sha256-pinned commit, into its own data folder. The pdftoppm stand-in it
 then installs runs pypdfium2 and Pillow from the engine's own environment.
+
+The Material icon pack is built from Google's Material Symbols, shipped in
+bundled/material-symbols/ as the @material-symbols/svg-400 0.49.0 archive the
+marella/material-symbols project published, unmodified. It is licensed under
+the Apache License 2.0; its LICENSE and NOTICE are in that folder. The AWS
+Architecture Icons are not part of this repository: the setup downloads them
+from AWS, at a sha256-pinned file, under AWS's terms for those icons.

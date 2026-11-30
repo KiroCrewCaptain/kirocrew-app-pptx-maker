@@ -183,9 +183,10 @@ Maker does not look, enter its path in **Settings → LibreOffice path**.
 - **What goes over the internet:** **Set up PPTX Maker** downloads the
   spec-driven-presentation-maker engine from GitHub (`codeload.github.com`) at a
   fixed version, and the engine's Python parts from the Python Package Index. It
-  downloads the AWS architecture icons from `d1.awsstatic.com` and Google's
-  Material Symbols from the npm registry (`registry.npmjs.org`). Each of these
-  three downloads is refused unless it matches a fixed fingerprint and size.
+  downloads the AWS architecture icons from `d1.awsstatic.com`. Each of these
+  downloads is refused unless it matches a fixed fingerprint and size. Google's
+  Material Symbols ship inside PPTX Maker itself, so that icon set needs no
+  download and no package registry.
   When you give the agent a web address, it reads that page. Chats use the same
   AI model as the rest of your Kiro Crew. Your decks are not uploaded by PPTX
   Maker.
@@ -218,8 +219,8 @@ packs** step, then ask the agent in the same chat to build the slides.
 
 **A setup step fails.**
 The card shows the cause under the step and what to do. For a download, check
-that this computer can reach `codeload.github.com`, `pypi.org`,
-`d1.awsstatic.com` and `registry.npmjs.org`, then choose **Retry**. A download
+that this computer can reach `codeload.github.com`, `pypi.org` and
+`d1.awsstatic.com`, then choose **Retry**. A download
 that does not match its fixed fingerprint is refused on purpose. On Windows, a
 step that says a file is in use means another program (an image viewer, a virus
 scan, a chat still running) has it open: close it and choose **Retry**.
