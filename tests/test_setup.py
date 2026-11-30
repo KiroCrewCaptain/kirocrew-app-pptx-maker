@@ -387,6 +387,51 @@ class TestPdftoppm:
         assert outcome.state == ss.ERROR
         assert "pdftoppm shim: boom" in outcome.error
 
+    def test_a_sample_pdf_that_cannot_be_written_hints_retry(self, monkeypatch, app_ctx) -> None:
+        """No rebuild flag is set here, so the hint must not promise one."""
+        monkeypatch.setattr(preview_tools, "install_pdftoppm", lambda: (True, "ok"))
+        monkeypatch.setattr(engine, "optional_dep_path", lambda name: "/usr/bin/pdftoppm")
+        monkeypatch.setattr(
+            engine,
+            "run_engine_snippet",
+            lambda snippet, argv, *, timeout: engine.EngineResult(1, "", "OSError: read-only"),
+        )
+        state = ss.blank()
+        outcome = setup._step_pdftoppm(state, force_icons=False)
+        assert outcome.state == ss.ERROR
+        assert "the sample PDF could not be written: OSError: read-only" in outcome.error
+        assert outcome.hint == {"code": setup.HINT_RETRY}
+        assert not state["steps"]["engine"]["detail"].get("rebuild")
+
+
+class TestIconsStep:
+    def test_the_step_records_the_folder_the_install_used(self, monkeypatch, tmp_path) -> None:
+        monkeypatch.setattr(
+            setup.icon_packs,
+            "install",
+            lambda **_kw: setup.icon_packs.InstallOutcome(
+                True, {"aws": "done", "material": "done"}, target=tmp_path / "assets"
+            ),
+        )
+        # Asked once by the install, never again by the step.
+        monkeypatch.setattr(
+            setup.icon_packs, "target_dir", mock.Mock(side_effect=AssertionError("asked twice"))
+        )
+        outcome = setup._step_icons(ss.blank(), force_icons=False)
+        assert outcome.state == ss.DONE
+        assert outcome.detail["target"] == str(tmp_path / "assets")
+
+    def test_a_record_with_no_folder_is_never_still_done(self, monkeypatch) -> None:
+        monkeypatch.setattr(
+            setup.icon_packs, "provisioned", lambda target, tag: {"aws": True, "material": True}
+        )
+        monkeypatch.setattr(engine, "engine_tag", lambda: "v0.3.8")
+        state = ss.blank()
+        state["steps"]["icons"].update(state=ss.DONE, detail={"target": ""})
+        assert setup._icons_still_done(state, force_icons=False) is False
+        state["steps"]["icons"]["detail"] = {"target": "/somewhere/assets"}
+        assert setup._icons_still_done(state, force_icons=False) is True
+
 
 class TestSoffice:
     def test_missing_carries_the_hosts_install_hint(self, monkeypatch) -> None:
