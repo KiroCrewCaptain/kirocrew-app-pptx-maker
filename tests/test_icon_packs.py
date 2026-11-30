@@ -256,6 +256,31 @@ class TestArchives:
         assert archive.sha256 in error and "reinstall" in error
         fetch.assert_not_called()
 
+    def test_a_copy_that_does_not_match_is_refused_and_removed(
+        self, monkeypatch, app_ctx
+    ) -> None:
+        archive = icon_packs.ARCHIVES["material"]
+        real = icon_packs._matches
+        monkeypatch.setattr(
+            icon_packs, "_matches", lambda path, pin: real(path, pin) and path.suffix != ".part"
+        )
+        path, error = icon_packs.fetch_archive("material", [])
+        assert path is None
+        assert "does not match the one that ships with PPTX Maker" in error
+        folder = icon_packs.archive_dir()
+        assert not (folder / archive.filename).exists()
+        assert not list(folder.glob("*.part"))
+
+    def test_a_half_written_copy_from_an_earlier_run_is_cleared(self, app_ctx) -> None:
+        archive = icon_packs.ARCHIVES["material"]
+        folder = icon_packs.archive_dir()
+        folder.mkdir(parents=True)
+        stale = folder / f"{archive.filename}.0badc0de.part"
+        stale.write_bytes(b"half")
+        path, error = icon_packs.fetch_archive("material", [])
+        assert error == "" and path is not None
+        assert not stale.exists()
+
     def test_a_missing_archive_comes_through_the_verified_download(self, app_ctx) -> None:
         log: list[str] = []
         archive = icon_packs.ARCHIVES["aws"]

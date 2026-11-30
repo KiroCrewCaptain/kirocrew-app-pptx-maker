@@ -222,6 +222,10 @@ def fetch_archive(source: str, log: list[str]) -> tuple[Path | None, str]:
         dest.unlink(missing_ok=True)
     except OSError as exc:
         return None, f"cannot prepare {folder}: {exc}"
+    # A copy an interrupted run left half written is never read; clear it.
+    for stale in folder.glob(f"{archive.filename}.*.part"):
+        with contextlib.suppress(OSError):
+            stale.unlink()
     if archive.bundled is not None:
         return _copy_bundled(source, archive, dest, log)
     log.append(f"[{source}] downloading {archive.size // 1024} KB…")
@@ -247,13 +251,20 @@ def _copy_bundled(
     staged = dest.with_name(f"{dest.name}.{os.urandom(4).hex()}.part")
     try:
         shutil.copyfile(shipped, staged)
-        if not _matches(staged, archive):
-            raise OSError(0, "the copy does not match the archive it was copied from")
-        _host.replace_with_retry(staged, dest)
+        copied = _matches(staged, archive)
+        if copied:
+            _host.replace_with_retry(staged, dest)
     except OSError as exc:
         with contextlib.suppress(OSError):
             staged.unlink(missing_ok=True)
         return None, f"cannot copy the {source} icon archive into {dest.parent}: {exc}"
+    if not copied:
+        with contextlib.suppress(OSError):
+            staged.unlink(missing_ok=True)
+        return None, (
+            f"the copy of the {source} icon archive in {dest.parent} does not match the one "
+            "that ships with PPTX Maker"
+        )
     log.append(f"[{source}] using the copy that ships with PPTX Maker")
     return dest, ""
 
