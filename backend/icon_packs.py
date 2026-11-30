@@ -316,7 +316,22 @@ def relocate_pack(generated: Path, destination: Path) -> None:
     Raises ``OSError`` when the pack was not installed; *destination* then holds the
     previous pack as it was, or the error names where it was preserved.
     """
-    for leftover in _leftovers(destination):
+    leftovers = _leftovers(destination)
+    if not destination.exists():
+        # A run that could neither move the new pack in nor put the previous one back
+        # left the previous pack set aside: put it back before anything is removed.
+        preserved = sorted((p for p in leftovers if ".old." in p.name), key=_mtime, reverse=True)
+        for candidate in preserved[:1]:
+            try:
+                _host.rename_with_retry(candidate, destination)
+                leftovers.remove(candidate)
+            except OSError:
+                raise OSError(
+                    0,
+                    f"the previous pack is preserved at {candidate} and could not be moved "
+                    f"back to {destination}; nothing was removed",
+                ) from None
+    for leftover in leftovers:
         _host.rmtree_force(leftover)
     staging = destination.with_name(destination.name + ".new")
     if _same_volume(generated, destination):
@@ -355,6 +370,13 @@ def relocate_pack(generated: Path, destination: Path) -> None:
         raise
     if retired is not None and not _host.rmtree_force(retired):
         logger.info("pptx-maker: the replaced icon pack at %s is removed on the next run", retired)
+
+
+def _mtime(path: Path) -> float:
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return 0.0
 
 
 def _same_volume(source: Path, destination: Path) -> bool:

@@ -60,7 +60,9 @@ def test_the_newest_opt_install_is_found_after_the_distribution_ones(
     monkeypatch.setattr(platform_compat, "IS_MACOS", False)
     lib = tmp_path / "usr" / "lib" / "libreoffice" / "program"
     monkeypatch.setattr(soffice, "_LINUX_PROGRAM_DIRS", (str(lib),))
-    monkeypatch.setattr(soffice, "_LINUX_OPT_GLOB", str(tmp_path / "opt" / "libreoffice*" / "program"))
+    monkeypatch.setattr(
+        soffice, "_LINUX_OPT_GLOB", str(tmp_path / "opt" / "libreoffice*" / "program")
+    )
     _program(tmp_path / "opt" / "libreoffice7.6" / "program" / "soffice")
     newest = _program(tmp_path / "opt" / "libreoffice26.8" / "program" / "soffice")
     _program(tmp_path / "opt" / "libreoffice25.2" / "program" / "soffice")
@@ -162,9 +164,7 @@ class TestLauncher:
         ok, _message = preview_tools.write_soffice_launcher(target)
         assert ok
         launcher = paths.preview_tools_bin() / "soffice"
-        assert launcher.read_text(encoding="utf-8") == (
-            f"#!/bin/sh\nexec {target} \"$@\"\n"
-        )
+        assert launcher.read_text(encoding="utf-8") == (f'#!/bin/sh\nexec {target} "$@"\n')
         if os.name != "nt":
             assert stat.S_IMODE(launcher.stat().st_mode) == 0o700
 
@@ -211,3 +211,22 @@ class TestLauncher:
         deps = routes._deps_status()
         assert deps["present"] == {"soffice": True, "pdftoppm": True}
         assert deps["managed"] == {"soffice": False, "pdftoppm": True}
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX executable bits")
+def test_every_copy_is_listed_once_in_order(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(platform_compat, "IS_WINDOWS", False)
+    monkeypatch.setattr(platform_compat, "IS_MACOS", False)
+    lib = tmp_path / "usr" / "lib" / "libreoffice" / "program"
+    monkeypatch.setattr(soffice, "_LINUX_PROGRAM_DIRS", (str(lib),))
+    monkeypatch.setattr(
+        soffice, "_LINUX_OPT_GLOB", str(tmp_path / "opt" / "libreoffice*" / "program")
+    )
+    packaged = _program(lib / "soffice")
+    opt = _program(tmp_path / "opt" / "libreoffice26.8" / "program" / "soffice")
+    monkeypatch.setattr(engine, "host_dep_path", lambda name: str(packaged))
+    found = soffice.candidates(str(opt))
+    assert found == [
+        soffice.Found(str(packaged), soffice.SOURCE_PATH),
+        soffice.Found(str(opt), soffice.SOURCE_INSTALL),
+    ]

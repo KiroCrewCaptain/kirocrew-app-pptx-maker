@@ -105,8 +105,8 @@
       "setupCard": {
         "title": "PPTX Maker 설정",
         "intro": "한 번의 클릭으로 PPTX Maker에 필요한 모든 것을 설치합니다. 검증된 프레젠테이션 엔진 사본({{tag}}), 썸네일 도구, 아이콘 세트 두 개입니다. 직접 설치할 것은 없습니다.",
-        "optional_title": "슬라이드 미리보기에는 LibreOffice가 필요합니다",
-        "optional_intro": "PPTX Maker가 준비되었습니다. LibreOffice는 선택 사항입니다. 슬라이드 미리보기를 그리며, 없어도 모든 .pptx는 만들어집니다.",
+        "optional_title": "슬라이드 미리보기가 아직 준비되지 않았습니다",
+        "optional_intro": "PPTX Maker가 준비되었습니다. 아래 단계는 슬라이드 미리보기를 그리며, 없어도 모든 .pptx는 만들어집니다.",
         "action_start": "PPTX Maker 설정",
         "action_retry": "다시 시도",
         "action_recheck": "다시 확인",

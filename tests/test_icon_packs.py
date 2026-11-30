@@ -374,6 +374,26 @@ class TestRelocatePack:
         assert sorted(p.name for p in destination.iterdir()) == ["old.svg"]
         assert sorted(p.name for p in destination.parent.iterdir()) == ["aws"]
 
+    def test_a_previous_pack_a_failed_run_preserved_is_put_back_first(self, tmp_path: Path) -> None:
+        """A run that could neither move the new pack in nor put the old one back left
+        only `<name>.old.*`; the next run restores it before it removes anything."""
+        destination = tmp_path / "assets" / "aws"
+        preserved = tmp_path / "assets" / "aws.old.c0ffee00"
+        _previous(preserved, "old.svg", "manifest.json")
+        real = _host.rename_with_retry
+
+        def refuse_the_new_one(src, dst):
+            if Path(src).name == "aws.new":
+                raise PermissionError(13, "Access is denied")
+            return real(src, dst)
+
+        with mock.patch.object(_host, "rename_with_retry", side_effect=refuse_the_new_one):
+            with pytest.raises(OSError):
+                icon_packs.relocate_pack(_generated(tmp_path), destination)
+        # The new pack failed to move in again, and the old pack is whole at its name.
+        assert sorted(p.name for p in destination.iterdir()) == ["manifest.json", "old.svg"]
+        assert sorted(p.name for p in destination.parent.iterdir()) == ["aws"]
+
     def test_a_set_aside_copy_that_cannot_be_removed_yet_does_not_fail_the_install(
         self, tmp_path: Path
     ) -> None:

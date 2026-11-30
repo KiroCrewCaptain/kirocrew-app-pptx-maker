@@ -109,8 +109,8 @@
       "setupCard": {
         "title": "Configurar PPTX Maker",
         "intro": "Un clic instala todo lo que PPTX Maker necesita: una copia verificada del motor de presentaciones ({{tag}}), su herramienta de miniaturas y sus dos conjuntos de iconos. Nada que instalar a mano.",
-        "optional_title": "Las vistas previas de diapositiva necesitan LibreOffice",
-        "optional_intro": "PPTX Maker está listo. LibreOffice es opcional: dibuja las vistas previas de las diapositivas, y cada .pptx se genera sin él.",
+        "optional_title": "Las vistas previas de diapositiva aún no están listas",
+        "optional_intro": "PPTX Maker está listo. Los pasos de abajo dibujan las vistas previas de las diapositivas; cada .pptx se genera sin ellos.",
         "action_start": "Configurar PPTX Maker",
         "action_retry": "Reintentar",
         "action_recheck": "Volver a comprobar",

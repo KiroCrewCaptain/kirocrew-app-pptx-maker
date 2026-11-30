@@ -18,7 +18,10 @@ the first that exists:
 5. the path the owner set in Settings (``sofficePath``), for anything else.
 
 Every candidate is a fixed path, not a ``PATH`` search, so nothing the process
-happens to stand next to is picked up. One found off ``PATH`` is made reachable by
+happens to stand next to is picked up. The setup tries them in that order and takes
+the first that passes its self-test, so a broken copy an installer left behind does
+not hide a working one (the owner's setting included). One found off ``PATH`` is made
+reachable by
 the managed launcher (:func:`.preview_tools.write_soffice_launcher`) after it
 passed ``soffice --headless --version`` in the sandbox. Nothing is installed here.
 
@@ -126,16 +129,36 @@ def validate_owner_path(raw: str) -> tuple[str | None, str]:
     return os.path.abspath(expanded), ""
 
 
-def discover(owner_path: str = "") -> Found | None:
-    """The first LibreOffice this computer has, in the module docstring's order."""
+def candidates(owner_path: str = "") -> list[Found]:
+    """Every LibreOffice this computer has, in the module docstring's order.
+
+    All of them, not just the first: a copy an installer left broken (a missing
+    system library, a damaged bundle) must not hide a working one further down,
+    the owner's own ``sofficePath`` included.
+    """
+    found: list[Found] = []
+    seen: set[str] = set()
+
+    def add(path: str, source: str) -> None:
+        key = os.path.normcase(os.path.realpath(path))
+        if key not in seen:
+            seen.add(key)
+            found.append(Found(path, source))
+
     on_path = engine.host_dep_path("soffice")
     if on_path:
-        return Found(on_path, SOURCE_PATH)
+        add(on_path, SOURCE_PATH)
     for candidate in install_candidates():
         if _executable(candidate):
-            return Found(candidate, SOURCE_INSTALL)
+            add(candidate, SOURCE_INSTALL)
     if owner_path:
         path, _why = validate_owner_path(owner_path)
         if path:
-            return Found(path, SOURCE_OWNER)
-    return None
+            add(path, SOURCE_OWNER)
+    return found
+
+
+def discover(owner_path: str = "") -> Found | None:
+    """The first LibreOffice :func:`candidates` names, or ``None``."""
+    found = candidates(owner_path)
+    return found[0] if found else None

@@ -29,9 +29,10 @@ SCHEMA = 1
 #: The steps, in the order they run.
 STEPS: tuple[str, ...] = ("preflight", "engine", "verify", "pdftoppm", "icons", "soffice")
 
-#: Steps whose absence does not stop PPTX Maker from making decks. LibreOffice only
-#: draws the slide previews; without it the ``.pptx`` is still built.
-OPTIONAL_STEPS: frozenset[str] = frozenset({"soffice"})
+#: Steps whose absence does not stop PPTX Maker from making decks. The thumbnail
+#: tool and LibreOffice only draw the slide previews; without them the ``.pptx`` is
+#: still built, so a failure there never holds back the icon packs or "ready".
+OPTIONAL_STEPS: frozenset[str] = frozenset({"pdftoppm", "soffice"})
 
 PENDING = "pending"
 RUNNING = "running"

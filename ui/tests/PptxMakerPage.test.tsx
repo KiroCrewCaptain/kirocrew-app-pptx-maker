@@ -556,7 +556,7 @@ describe('PptxMakerPage', () => {
       ),
     })
     await renderPage()
-    expect(await screen.findByText('Slide previews need LibreOffice')).toBeTruthy()
+    expect(await screen.findByText('Slide previews are not set up yet')).toBeTruthy()
     expect(screen.getByTestId('setup-command').textContent).toContain('brew install --cask libreoffice')
     expect(screen.queryByText('Install the presentation engine')).toBeNull()
     expect(screen.getByText('Re-check')).toBeTruthy()

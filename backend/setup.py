@@ -359,11 +359,13 @@ def _step_pdftoppm(state: dict[str, Any], *, force_icons: bool) -> StepOutcome:
     log: list[str] = []
     installed, message = preview_tools.install_pdftoppm()
     log.append(message)
-    if not installed:
-        return _failed(f"the managed pdftoppm could not be installed: {message}", HINT_RETRY, log)
+    # A poppler the host already has serves the engine too, so a launcher that
+    # cannot be built (no pip in this Kiro Crew, an interpreter path past 260
+    # bytes) fails the step only when there is no other pdftoppm to test.
     tool = engine.optional_dep_path("pdftoppm")
     if tool is None:
-        return _failed("no pdftoppm can be found after installing it", HINT_RETRY, log)
+        cause = message if not installed else "no pdftoppm can be found after installing it"
+        return _failed(f"the managed pdftoppm could not be installed: {cause}", HINT_RETRY, log)
     work = _sample_dir()
     pdf = work / "sample.pdf"
     if not _starts_with(pdf, b"%PDF"):
@@ -421,10 +423,24 @@ def _step_icons(state: dict[str, Any], *, force_icons: bool) -> StepOutcome:
     return result
 
 
+def _soffice_self_test(found: soffice.Found, known: dict[str, Any]) -> tuple[str, str]:
+    """``(version, "")`` when *found* starts, else ``("", cause)``.
+
+    A copy that already passed keeps its detail (a failed check records no
+    version), so the same copy is not started again on every Re-check.
+    """
+    if known.get("path") == found.path and known.get("version"):
+        return str(known["version"]), ""
+    code, out = _run_tool([found.path, "--headless", "--version"], timeout=SOFFICE_TIMEOUT)
+    if code != 0 or "libreoffice" not in out.lower():
+        return "", f"LibreOffice at {found.path} did not start (exit {code}): {_tail(out)}"
+    return out.splitlines()[0].strip(), ""
+
+
 def _step_soffice(state: dict[str, Any], *, force_icons: bool) -> StepOutcome:
     del force_icons
-    found = soffice.discover(app_settings.soffice_path())
-    if found is None:
+    candidates = soffice.candidates(app_settings.soffice_path())
+    if not candidates:
         preview_tools.remove_soffice_launcher()
         hint = preview_tools.soffice_hint_for_host()
         return StepOutcome(
@@ -432,33 +448,39 @@ def _step_soffice(state: dict[str, Any], *, force_icons: bool) -> StepOutcome:
             error="LibreOffice is not installed, so slide previews are not drawn",
             hint=hint,
         )
-    # A copy that already passed keeps its detail (a failed check records no
-    # version), so the same copy is not started again on every Re-check.
     known = state["steps"]["soffice"]["detail"]
-    log: list[str] = [f"found LibreOffice at {found.path}"]
-    if known.get("path") == found.path and known.get("version"):
-        version = str(known["version"])
-        log.append("already checked")
-    else:
-        code, out = _run_tool([found.path, "--headless", "--version"], timeout=SOFFICE_TIMEOUT)
-        if code != 0 or "libreoffice" not in out.lower():
-            return StepOutcome(
-                ss.ERROR,
-                error=f"LibreOffice at {found.path} did not start (exit {code}): {_tail(out)}",
-                hint={"code": HINT_SOFFICE_BROKEN},
-                log="\n".join(log),
-                detail={"path": found.path, "source": found.source},
-            )
-        version = out.splitlines()[0].strip()
+    log: list[str] = []
+    causes: list[str] = []
+    for found in candidates:
+        log.append(f"found LibreOffice at {found.path}")
+        version, cause = _soffice_self_test(found, known)
+        if cause:
+            causes.append(cause)
+            log.append(cause)
+            if found.source == soffice.SOURCE_PATH:
+                # The engine runs a `soffice` on its PATH before the managed one, so
+                # no other copy can stand in for this one: it has to be fixed.
+                break
+            continue
         log.append(version)
-    if found.source == soffice.SOURCE_PATH:
-        preview_tools.remove_soffice_launcher()
-    else:
-        linked, message = preview_tools.write_soffice_launcher(found.path)
-        log.append(message)
-        if not linked:
-            return _failed(f"LibreOffice could not be linked for the engine: {message}", HINT_RETRY)
-    return _done(log, path=found.path, source=found.source, version=version)
+        if found.source == soffice.SOURCE_PATH:
+            preview_tools.remove_soffice_launcher()
+        else:
+            linked, message = preview_tools.write_soffice_launcher(found.path)
+            log.append(message)
+            if not linked:
+                return _failed(
+                    f"LibreOffice could not be linked for the engine: {message}", HINT_RETRY, log
+                )
+        return _done(log, path=found.path, source=found.source, version=version)
+    first = candidates[0]
+    return StepOutcome(
+        ss.ERROR,
+        error="\n".join(causes),
+        hint={"code": HINT_SOFFICE_BROKEN},
+        log="\n".join(log),
+        detail={"path": first.path, "source": first.source},
+    )
 
 
 _StepFn = Callable[..., StepOutcome]

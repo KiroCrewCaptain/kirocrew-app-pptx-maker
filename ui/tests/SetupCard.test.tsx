@@ -195,6 +195,22 @@ describe('SetupCard', () => {
     expect(screen.getByText(/codeload\.github\.com, pypi\.org, d1\.awsstatic\.com and registry\.npmjs\.org/)).toBeTruthy()
   })
 
+  it('keeps a failed thumbnail step visible once the rest is ready', async () => {
+    mockApi.setup.mockResolvedValue({
+      ...status({
+        ...allDone,
+        pdftoppm: { state: 'error', error: 'pdftoppm.exe cannot be built', hint: { code: 'retry' } },
+        soffice: { state: 'done', detail: { path: '/usr/bin/soffice' } },
+      }),
+      ready: true,
+    })
+    await renderCard()
+    expect(await screen.findByText('Slide previews are not set up yet')).toBeTruthy()
+    expect(screen.getByText('Set up slide thumbnails')).toBeTruthy()
+    expect(screen.queryByText('Install the presentation engine')).toBeNull()
+    expect(screen.getByRole('alert').textContent).toContain('pdftoppm.exe cannot be built')
+  })
+
   it('hides once setup is done and LibreOffice is found', async () => {
     mockApi.setup.mockResolvedValue({ ...status(allDone), ready: true })
     await renderCard()

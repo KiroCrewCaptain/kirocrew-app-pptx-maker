@@ -9,8 +9,9 @@
  * something themselves (LibreOffice), the card shows the exact command with a copy
  * button and a Re-check.
  *
- * Shown until setup is done. Once it is, only a missing LibreOffice keeps a slim
- * version of the card, because decks are still made without it.
+ * Shown until setup is done. Once it is, only an open preview step (a missing
+ * LibreOffice, a thumbnail tool that failed) keeps a slim version of the card,
+ * because decks are still made without them.
  */
 
 import { useEffect, useRef, useState } from 'react'
@@ -184,13 +185,15 @@ export default function SetupCard() {
     ) : null
   }
 
-  const soffice = data.steps.find((s) => s.id === 'soffice')
-  const sofficeOpen = soffice !== undefined && (soffice.state === 'missing' || soffice.state === 'error')
-  if (data.ready && !sofficeOpen) return null
+  // The optional steps draw the slide previews; decks are made without them.
+  const optionalOpen = data.steps.filter(
+    (s) => s.optional && (s.state === 'missing' || s.state === 'error'),
+  )
+  if (data.ready && optionalOpen.length === 0) return null
 
-  // Ready to make decks, LibreOffice still missing: the slim, optional version.
+  // Ready to make decks, a preview step still open: the slim, optional version.
   const optionalOnly = data.ready
-  const steps = optionalOnly && soffice ? [soffice] : data.steps
+  const steps = optionalOnly ? optionalOpen : data.steps
   const busy = running || start.isPending
 
   return (

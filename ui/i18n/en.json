@@ -107,8 +107,8 @@
       "setupCard": {
         "title": "Set up PPTX Maker",
         "intro": "One click installs everything PPTX Maker needs: a verified copy of the presentation engine ({{tag}}), its thumbnail tool and its two icon packs. Nothing to install by hand.",
-        "optional_title": "Slide previews need LibreOffice",
-        "optional_intro": "PPTX Maker is ready. LibreOffice is optional: it draws the slide previews, and every .pptx is built without it.",
+        "optional_title": "Slide previews are not set up yet",
+        "optional_intro": "PPTX Maker is ready. The steps below draw the slide previews; every .pptx is built without them.",
         "action_start": "Set up PPTX Maker",
         "action_retry": "Retry",
         "action_recheck": "Re-check",

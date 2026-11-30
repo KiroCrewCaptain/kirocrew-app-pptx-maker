@@ -109,8 +109,8 @@
       "setupCard": {
         "title": "Configura PPTX Maker",
         "intro": "Un clic installa tutto ciò che serve a PPTX Maker: una copia verificata del motore di presentazione ({{tag}}), il suo strumento per le miniature e i suoi due set di icone. Niente da installare a mano.",
-        "optional_title": "Le anteprime delle slide richiedono LibreOffice",
-        "optional_intro": "PPTX Maker è pronto. LibreOffice è facoltativo: disegna le anteprime delle slide, e ogni .pptx viene creato anche senza.",
+        "optional_title": "Le anteprime delle slide non sono ancora pronte",
+        "optional_intro": "PPTX Maker è pronto. I passaggi qui sotto disegnano le anteprime delle slide; ogni .pptx viene creato anche senza.",
         "action_start": "Configura PPTX Maker",
         "action_retry": "Riprova",
         "action_recheck": "Ricontrolla",

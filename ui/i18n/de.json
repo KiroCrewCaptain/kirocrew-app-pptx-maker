@@ -107,8 +107,8 @@
       "setupCard": {
         "title": "PPTX Maker einrichten",
         "intro": "Ein Klick installiert alles, was PPTX Maker braucht: eine geprüfte Kopie der Präsentations-Engine ({{tag}}), ihr Miniaturansichts-Werkzeug und ihre zwei Icon-Sets. Nichts von Hand zu installieren.",
-        "optional_title": "Folienvorschauen brauchen LibreOffice",
-        "optional_intro": "PPTX Maker ist bereit. LibreOffice ist optional: Es zeichnet die Folienvorschauen, und jede .pptx entsteht auch ohne.",
+        "optional_title": "Folienvorschauen sind noch nicht eingerichtet",
+        "optional_intro": "PPTX Maker ist bereit. Die Schritte unten zeichnen die Folienvorschauen; jede .pptx entsteht auch ohne sie.",
         "action_start": "PPTX Maker einrichten",
         "action_retry": "Erneut versuchen",
         "action_recheck": "Erneut prüfen",

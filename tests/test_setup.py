@@ -373,7 +373,7 @@ class TestPdftoppm:
 
 class TestSoffice:
     def test_missing_carries_the_hosts_install_hint(self, monkeypatch) -> None:
-        monkeypatch.setattr(soffice, "discover", lambda owner: None)
+        monkeypatch.setattr(soffice, "candidates", lambda owner: [])
         hint = {"code": preview_tools.HINT_COMMAND, "command": "brew install --cask libreoffice"}
         monkeypatch.setattr(preview_tools, "soffice_hint_for_host", lambda: hint)
         outcome = setup._step_soffice(ss.blank(), force_icons=False)
@@ -382,7 +382,7 @@ class TestSoffice:
 
     def test_one_found_off_path_is_self_tested_then_linked(self, monkeypatch) -> None:
         found = soffice.Found("/Applications/LibreOffice.app/Contents/MacOS/soffice", "install")
-        monkeypatch.setattr(soffice, "discover", lambda owner: found)
+        monkeypatch.setattr(soffice, "candidates", lambda owner: [found])
         argv_seen: list[list[str]] = []
 
         def run_tool(argv, *, timeout):
@@ -405,7 +405,7 @@ class TestSoffice:
 
     def test_a_copy_that_does_not_start_is_an_error_with_its_output(self, monkeypatch) -> None:
         found = soffice.Found("/opt/libreoffice26.8/program/soffice", "install")
-        monkeypatch.setattr(soffice, "discover", lambda owner: found)
+        monkeypatch.setattr(soffice, "candidates", lambda owner: [found])
         monkeypatch.setattr(
             setup,
             "_run_tool",
@@ -418,7 +418,7 @@ class TestSoffice:
 
     def test_one_on_path_needs_no_launcher(self, monkeypatch) -> None:
         monkeypatch.setattr(
-            soffice, "discover", lambda owner: soffice.Found("/usr/bin/soffice", "path")
+            soffice, "candidates", lambda owner: [soffice.Found("/usr/bin/soffice", "path")]
         )
         monkeypatch.setattr(setup, "_run_tool", lambda argv, timeout: (0, "LibreOffice 7.6"))
         removed: list[bool] = []
@@ -428,7 +428,7 @@ class TestSoffice:
 
     def test_the_same_copy_is_not_started_again(self, monkeypatch) -> None:
         found = soffice.Found("/usr/bin/soffice", "path")
-        monkeypatch.setattr(soffice, "discover", lambda owner: found)
+        monkeypatch.setattr(soffice, "candidates", lambda owner: [found])
         monkeypatch.setattr(setup, "_run_tool", mock.Mock(side_effect=AssertionError("ran")))
         state = ss.blank()
         state["steps"]["soffice"].update(
@@ -477,3 +477,86 @@ class TestHints:
     )
     def test_each_cause_gets_its_hint(self, error: str, code: str) -> None:
         assert setup._classify(error)["code"] == code
+
+
+class TestOptionalStepsDoNotBlock:
+    def test_a_failed_thumbnail_step_does_not_hold_back_the_icons(self, steps: Steps) -> None:
+        """Slide thumbnails only draw previews; the icon packs decide whether decks work."""
+        steps.outcomes["pdftoppm"] = _fail("pdftoppm.exe cannot be built")
+        snapshot = _run()
+        assert steps.calls == STEPS
+        assert _states(snapshot)["icons"] == ss.DONE
+        with (
+            mock.patch.object(engine, "engine_status", return_value={"ready": True}),
+            mock.patch.object(setup, "_icons_still_done", return_value=True),
+        ):
+            assert setup.snapshot()["ready"] is True
+
+    def test_a_launcher_that_cannot_be_built_falls_back_to_the_hosts_pdftoppm(
+        self, monkeypatch, app_ctx
+    ) -> None:
+        work = setup._sample_dir()
+        work.mkdir(parents=True)
+        (work / "sample.pdf").write_bytes(b"%PDF-1.7")
+        monkeypatch.setattr(
+            preview_tools, "install_pdftoppm", lambda: (False, "pdftoppm.exe cannot be built")
+        )
+        monkeypatch.setattr(engine, "optional_dep_path", lambda name: "/usr/bin/pdftoppm")
+
+        def run_tool(argv, *, timeout):
+            (Path(argv[-1]).parent / "page-1.png").write_bytes(b"\x89PNG")
+            return 0, ""
+
+        monkeypatch.setattr(setup, "_run_tool", run_tool)
+        outcome = setup._step_pdftoppm(ss.blank(), force_icons=False)
+        assert outcome.state == ss.DONE
+        assert outcome.detail == {"path": "/usr/bin/pdftoppm"}
+
+    def test_with_neither_the_launcher_nor_a_host_pdftoppm_says_why(
+        self, monkeypatch, app_ctx
+    ) -> None:
+        monkeypatch.setattr(
+            preview_tools, "install_pdftoppm", lambda: (False, "pdftoppm.exe cannot be built")
+        )
+        monkeypatch.setattr(engine, "optional_dep_path", lambda name: None)
+        outcome = setup._step_pdftoppm(ss.blank(), force_icons=False)
+        assert outcome.state == ss.ERROR
+        assert "pdftoppm.exe cannot be built" in outcome.error
+
+
+class TestSofficeCandidates:
+    def _run_tool(self, broken: set[str]):
+        def run_tool(argv, *, timeout):
+            if argv[0] in broken:
+                return 127, "error while loading shared libraries: libXinerama.so.1"
+            return 0, "LibreOffice 26.8.2.2 abc"
+
+        return run_tool
+
+    def test_a_broken_copy_does_not_hide_the_owners_working_one(self, monkeypatch) -> None:
+        broken = soffice.Found("/opt/libreoffice26.8/program/soffice", soffice.SOURCE_INSTALL)
+        owner = soffice.Found("/srv/lo/program/soffice", soffice.SOURCE_OWNER)
+        monkeypatch.setattr(soffice, "candidates", lambda path: [broken, owner])
+        monkeypatch.setattr(setup, "_run_tool", self._run_tool({broken.path}))
+        linked: list[str] = []
+        monkeypatch.setattr(
+            preview_tools,
+            "write_soffice_launcher",
+            lambda target: (linked.append(target), (True, "ok"))[1],
+        )
+        outcome = setup._step_soffice(ss.blank(), force_icons=False)
+        assert outcome.state == ss.DONE
+        assert outcome.detail["path"] == owner.path
+        assert linked == [owner.path]
+        assert "libXinerama" in outcome.log
+
+    def test_a_broken_copy_on_path_is_reported_not_stepped_around(self, monkeypatch) -> None:
+        """The engine runs the PATH one before any managed link, so it must be fixed."""
+        on_path = soffice.Found("/usr/bin/soffice", soffice.SOURCE_PATH)
+        other = soffice.Found("/opt/libreoffice26.8/program/soffice", soffice.SOURCE_INSTALL)
+        monkeypatch.setattr(soffice, "candidates", lambda path: [on_path, other])
+        monkeypatch.setattr(setup, "_run_tool", self._run_tool({on_path.path}))
+        outcome = setup._step_soffice(ss.blank(), force_icons=False)
+        assert outcome.state == ss.ERROR
+        assert outcome.hint == {"code": setup.HINT_SOFFICE_BROKEN}
+        assert "libXinerama" in outcome.error

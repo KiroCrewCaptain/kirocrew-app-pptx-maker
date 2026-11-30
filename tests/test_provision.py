@@ -928,6 +928,21 @@ class TestProvision:
             assert provision.provision_engine(rebuild_venv=True).ok is True
         assert seen == [False]
 
+    def test_a_venv_in_use_is_left_whole(self, tmp_path: Path):
+        """Windows refuses to move a venv a running engine holds; nothing is deleted."""
+        venv_dir = tmp_path / "engine" / "mcp-local" / ".venv"
+        (venv_dir / "Lib").mkdir(parents=True)
+        (venv_dir / "Lib" / "held.pyd").write_bytes(b"x")
+        log: list[str] = []
+        with mock.patch.object(
+            provision._host,
+            "rename_with_retry",
+            side_effect=PermissionError(13, "Access is denied"),
+        ):
+            assert provision._discard_venv(tmp_path / "engine", log) is False
+        assert (venv_dir / "Lib" / "held.pyd").is_file()
+        assert "is in use" in log[-1]
+
     def test_a_venv_whose_base_interpreter_is_gone_is_rebuilt(self, tmp_path: Path):
         root = tmp_path / "engine"
         python = provision.paths.venv_python(root)

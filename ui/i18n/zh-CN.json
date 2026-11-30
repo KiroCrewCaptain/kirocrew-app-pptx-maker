@@ -105,8 +105,8 @@
       "setupCard": {
         "title": "设置 PPTX Maker",
         "intro": "一键安装 PPTX Maker 所需的一切：经过校验的演示文稿引擎副本（{{tag}}）、缩略图工具和两套图标。无需手动安装任何东西。",
-        "optional_title": "幻灯片预览需要 LibreOffice",
-        "optional_intro": "PPTX Maker 已就绪。LibreOffice 是可选的：它负责绘制幻灯片预览，没有它也能生成每个 .pptx。",
+        "optional_title": "幻灯片预览尚未设置好",
+        "optional_intro": "PPTX Maker 已就绪。下面的步骤负责绘制幻灯片预览；没有它们也能生成每个 .pptx。",
         "action_start": "设置 PPTX Maker",
         "action_retry": "重试",
         "action_recheck": "重新检查",

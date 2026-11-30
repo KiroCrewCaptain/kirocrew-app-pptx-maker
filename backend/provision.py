@@ -364,15 +364,29 @@ def _venv_ready(engine_root: Path) -> bool:
 
 
 def _discard_venv(engine_root: Path, log: list[str]) -> bool:
-    """Remove *engine_root*'s venv so the next build starts clean. ``False`` when it stays."""
+    """Move *engine_root*'s venv out of the way so the next build starts clean.
+
+    Renamed aside first, then removed: on Windows a running engine (an open deck
+    chat) holds files in it, and a bare removal would delete what it can and leave a
+    venv that neither runs nor rebuilds. A venv that cannot be moved is left whole,
+    and ``False`` says why. The set-aside copy is removed best effort.
+    """
     venv = engine_root / "mcp-local" / ".venv"
     if not venv.exists():
         return True
-    log.append("removing the engine environment so it can be rebuilt…")
-    if _host.rmtree_force(venv):
-        return True
-    log.append(f"the engine environment at {venv} could not be removed")
-    return False
+    log.append("moving the engine environment aside so it can be rebuilt…")
+    aside = venv.with_name(f".venv.old.{os.urandom(4).hex()}")
+    try:
+        _host.rename_with_retry(venv, aside)
+    except OSError as exc:
+        log.append(
+            f"the engine environment at {venv} is in use, so it was left as it was "
+            f"({exc.strerror or exc}); close any deck chat, then choose Retry"
+        )
+        return False
+    if not _host.rmtree_force(aside):
+        log.append(f"the old engine environment at {aside} is removed on a later run")
+    return True
 
 
 def _ensure_venv(engine_root: Path, log: list[str], uv_bin: str) -> bool:

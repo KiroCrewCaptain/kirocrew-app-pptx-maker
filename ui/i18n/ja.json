@@ -105,8 +105,8 @@
       "setupCard": {
         "title": "PPTX Maker をセットアップ",
         "intro": "ワンクリックで PPTX Maker に必要なものをすべてインストールします: 検証済みのプレゼンテーションエンジン ({{tag}})、サムネイルツール、2 つのアイコンパック。手動でインストールするものはありません。",
-        "optional_title": "スライドのプレビューには LibreOffice が必要です",
-        "optional_intro": "PPTX Maker の準備ができました。LibreOffice は任意です。スライドのプレビューを描画するもので、なくても .pptx はすべて作成されます。",
+        "optional_title": "スライドのプレビューはまだ準備できていません",
+        "optional_intro": "PPTX Maker の準備ができました。以下の手順はスライドのプレビューを描画するもので、なくても .pptx はすべて作成されます。",
         "action_start": "PPTX Maker をセットアップ",
         "action_retry": "再試行",
         "action_recheck": "再確認",
