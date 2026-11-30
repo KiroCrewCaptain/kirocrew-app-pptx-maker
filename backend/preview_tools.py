@@ -78,6 +78,11 @@ LIBREOFFICE_DOWNLOAD_URL = "https://www.libreoffice.org/download/download-libreo
 _AL2023_RELEASE = "26.8.2.2"
 _AL2023_ARCHIVE = "https://downloadarchive.documentfoundation.org/libreoffice/old"
 _AL2023_ARCHES = {"x86_64": ("x86_64", "x86-64"), "aarch64": ("aarch64", "aarch64")}
+#: The system libraries the official rpm set links and does not require, so a
+#: server image lacks them and `soffice` cannot start (measured on Amazon Linux
+#: 2023: `oosplash` needs libXinerama and libX11, `soffice.bin` cairo, cups-libs,
+#: libX11-xcb and libXext; cairo brings fontconfig, freetype and libX11).
+_AL2023_RUNTIME_PACKAGES = ("cairo", "cups-libs", "libXinerama", "libX11-xcb", "libXext")
 
 #: The hint shapes the setup card localizes: a command to copy, a command an
 #: administrator must run, or a page to download from.
@@ -113,7 +118,8 @@ def _al2023_steps(machine: str) -> tuple[str, str] | None:
     url = f"{_AL2023_ARCHIVE}/{_AL2023_RELEASE}/rpm/{folder}/{tarball}"
     return (
         f"curl -fLO {url} && tar -xzf {tarball}",
-        f"dnf install -y ./LibreOffice_{_AL2023_RELEASE}*_rpm/RPMS/*.rpm",
+        f"dnf install -y ./LibreOffice_{_AL2023_RELEASE}*_rpm/RPMS/*.rpm "
+        + " ".join(_AL2023_RUNTIME_PACKAGES),
     )
 
 

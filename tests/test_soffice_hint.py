@@ -106,6 +106,10 @@ def test_amazon_linux_2023_gets_the_official_rpm_set(linux_host, machine, label)
     assert (
         f"&& tar -xzf {tarball} && sudo dnf install -y ./LibreOffice_{release}" in hint["command"]
     )
+    # The libraries the rpm set links without requiring them, installed with it.
+    assert hint["command"].endswith(
+        "RPMS/*.rpm cairo cups-libs libXinerama libX11-xcb libXext"
+    )
     # Only the install step is privileged.
     assert hint["command"].count("sudo") == 1
 
