@@ -44,6 +44,7 @@ const HINT_KEY = {
   retry: 'apps.pptxMaker.setupCard.hint_retry',
   rebuild: 'apps.pptxMaker.setupCard.hint_rebuild',
   in_use: 'apps.pptxMaker.setupCard.hint_in_use',
+  long_path: 'apps.pptxMaker.setupCard.hint_long_path',
   soffice_broken: 'apps.pptxMaker.setupCard.hint_soffice_broken',
   soffice_command: 'apps.pptxMaker.setupCard.hint_soffice_command',
   soffice_admin: 'apps.pptxMaker.setupCard.hint_soffice_admin',

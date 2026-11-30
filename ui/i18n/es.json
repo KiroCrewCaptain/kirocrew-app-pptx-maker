@@ -138,6 +138,7 @@
         "hint_retry": "Elige Reintentar. Si vuelve a fallar, el mensaje de arriba explica por qué.",
         "hint_rebuild": "Elige Reintentar: PPTX Maker reconstruye el entorno del motor y lo vuelve a probar.",
         "hint_in_use": "Otro programa tiene estos archivos abiertos (un visor de imágenes, un análisis antivirus o un chat de presentación que sigue en marcha). Ciérralo y luego elige Reintentar.",
+        "hint_long_path": "Una ruta aquí es más larga de lo que Windows permite por defecto. Un administrador puede quitar el límite con este comando, o puedes mover la carpeta de datos de Kiro Crew a una ruta más corta. Luego reinicia Kiro Crew y elige Reintentar.",
         "hint_soffice_broken": "Reinstala LibreOffice, o indica en Ajustes la ruta de una copia que funcione, y luego elige Volver a comprobar.",
         "hint_soffice_command": "Instálalo con este comando y luego elige Volver a comprobar:",
         "hint_soffice_admin": "Para instalarlo hace falta un administrador de este equipo. Pídele que ejecute este comando y luego elige Volver a comprobar. Si LibreOffice ya está instalado en otro lugar, indica su ruta en Ajustes.",

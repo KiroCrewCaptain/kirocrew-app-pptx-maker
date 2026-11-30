@@ -125,6 +125,22 @@ describe('SetupCard', () => {
     expect(screen.getByText('Retry')).toBeTruthy()
   })
 
+  it('offers the long paths switch for a path past the Windows limit', async () => {
+    mockApi.setup.mockResolvedValue(
+      status({
+        preflight: { state: 'done' },
+        engine: {
+          state: 'error',
+          error: '[WinError 206] The filename or extension is too long',
+          hint: { code: 'long_path', command: 'reg add "HKLM\\SYSTEM\\CurrentControlSet\\Control\\FileSystem" /v LongPathsEnabled /t REG_DWORD /d 1 /f' },
+        },
+      }),
+    )
+    await renderCard()
+    expect(await screen.findByText(/longer than Windows allows by default/)).toBeTruthy()
+    expect(screen.getByTestId('setup-command').textContent).toContain('LongPathsEnabled')
+  })
+
   it('copies the LibreOffice command', async () => {
     // user-event swaps in its own clipboard stub when it clicks, so the copy is read
     // back from whichever clipboard the page wrote to.

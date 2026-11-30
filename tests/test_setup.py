@@ -446,3 +446,34 @@ class TestRunTool:
         code, out = setup._run_tool(["/opt/soffice", "--version"], timeout=5)
         assert code == 1
         assert "did not finish within 5s" in out
+
+
+class TestHints:
+    def test_a_windows_path_past_its_limit_names_the_long_paths_switch(self, monkeypatch) -> None:
+        error = (
+            "engine archive rejected: [WinError 206] The filename or extension is too long: "
+            "'C:\\deep\\vendor\\.engine-fetch.1\\unpacked'"
+        )
+        monkeypatch.setattr(
+            setup.provision,
+            "provision_engine",
+            lambda **kw: setup.provision.ProvisionOutcome(ok=False, log=error, error=error),
+        )
+        outcome = setup._step_engine(ss.blank(), force_icons=False)
+        assert outcome.hint == {"code": setup.HINT_LONG_PATH, "command": setup.LONG_PATHS_COMMAND}
+        assert "LongPathsEnabled /t REG_DWORD /d 1" in setup.LONG_PATHS_COMMAND
+
+    @pytest.mark.parametrize(
+        ("error", "code"),
+        [
+            ("[WinError 32] The process cannot access the file", setup.HINT_IN_USE),
+            ("REFUSING the engine archive: HTTPS download failed: URLError", setup.HINT_NETWORK),
+            (
+                "dependency resolve failed: error: Failed to fetch `https://pypi.org`",
+                setup.HINT_NETWORK,
+            ),
+            ("skill package install failed: boom", setup.HINT_RETRY),
+        ],
+    )
+    def test_each_cause_gets_its_hint(self, error: str, code: str) -> None:
+        assert setup._classify(error)["code"] == code

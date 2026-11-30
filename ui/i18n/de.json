@@ -136,6 +136,7 @@
         "hint_retry": "Wählen Sie „Erneut versuchen“. Schlägt es wieder fehl, steht der Grund in der Meldung oben.",
         "hint_rebuild": "Wählen Sie „Erneut versuchen“: PPTX Maker baut die Umgebung der Engine neu auf und testet sie erneut.",
         "hint_in_use": "Ein anderes Programm hat diese Dateien geöffnet (eine Bildanzeige, ein Virenscan oder ein noch laufender Präsentations-Chat). Schließen Sie es und wählen Sie dann „Erneut versuchen“.",
+        "hint_long_path": "Ein Pfad hier ist länger, als Windows standardmäßig erlaubt. Eine Administratorin oder ein Administrator kann die Grenze mit diesem Befehl aufheben, oder Sie verschieben den Datenordner von Kiro Crew an einen kürzeren Ort. Starten Sie Kiro Crew danach neu und wählen Sie „Erneut versuchen“.",
         "hint_soffice_broken": "Installieren Sie LibreOffice neu oder geben Sie in den Einstellungen den Pfad einer funktionierenden Kopie an und wählen Sie dann „Erneut prüfen“.",
         "hint_soffice_command": "Installieren Sie es mit diesem Befehl und wählen Sie dann „Erneut prüfen“:",
         "hint_soffice_admin": "Für die Installation braucht es eine Administratorin oder einen Administrator dieses Computers. Bitten Sie darum, diesen Befehl auszuführen, und wählen Sie dann „Erneut prüfen“. Ist LibreOffice schon an anderer Stelle installiert, geben Sie den Pfad in den Einstellungen an.",

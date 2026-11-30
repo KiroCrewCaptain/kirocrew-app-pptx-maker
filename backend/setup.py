@@ -63,6 +63,14 @@ HINT_RETRY = "retry"
 HINT_REBUILD = "rebuild"
 HINT_IN_USE = "in_use"
 HINT_SOFFICE_BROKEN = "soffice_broken"
+HINT_LONG_PATH = "long_path"
+
+#: How an administrator lets Windows programs use paths past 260 characters. The
+#: setting is read when a program starts, so Kiro Crew is restarted after it.
+LONG_PATHS_COMMAND = (
+    'reg add "HKLM\\SYSTEM\\CurrentControlSet\\Control\\FileSystem" '
+    "/v LongPathsEnabled /t REG_DWORD /d 1 /f"
+)
 
 #: Free space the first install needs on the data folder's disk: the engine venv,
 #: the icon packs and their archives, with room to spare. A re-run needs far less.
@@ -183,12 +191,18 @@ _IN_USE_MARKERS = (
 )
 
 
-def _classify(error: str) -> str:
+#: How Windows words a path past its default 260-character limit.
+_LONG_PATH_MARKERS = ("winerror 206]", "filename or extension is too long")
+
+
+def _classify(error: str) -> dict[str, str]:
     """The hint for a failed engine or icon step, read from its cause."""
     lowered = error.lower()
+    if any(marker in lowered for marker in _LONG_PATH_MARKERS):
+        return {"code": HINT_LONG_PATH, "command": LONG_PATHS_COMMAND}
     if any(marker in lowered for marker in _IN_USE_MARKERS):
-        return HINT_IN_USE
-    return _network_or_retry(error)
+        return {"code": HINT_IN_USE}
+    return {"code": _network_or_retry(error)}
 
 
 def _network_or_retry(error: str) -> str:
@@ -264,8 +278,8 @@ def _step_engine(state: dict[str, Any], *, force_icons: bool) -> StepOutcome:
     if outcome.ok:
         return _done(outcome.log, tag=outcome.engine_tag)
     error = outcome.error or "the engine could not be installed"
-    code = HINT_UV if error.startswith("`uv` could not be found") else _classify(error)
-    result = _failed(error, code, outcome.log)
+    hint = {"code": HINT_UV} if error.startswith("`uv` could not be found") else _classify(error)
+    result = StepOutcome(ss.ERROR, error=error, hint=hint, log=outcome.log)
     result.detail = {"rebuild": rebuild}
     return result
 
@@ -400,8 +414,9 @@ def _step_icons(state: dict[str, Any], *, force_icons: bool) -> StepOutcome:
     detail = {"perSource": outcome.per_source, "target": str(target) if target else ""}
     if outcome.ok:
         return _done(log, **detail)
-    code = HINT_IN_USE if outcome.in_use else _classify(outcome.error)
-    result = _failed(outcome.error or "the icon packs could not be installed", code, log)
+    hint = {"code": HINT_IN_USE} if outcome.in_use else _classify(outcome.error)
+    error = outcome.error or "the icon packs could not be installed"
+    result = StepOutcome(ss.ERROR, error=error, hint=hint, log="\n".join(log))
     result.detail = detail
     return result
 
