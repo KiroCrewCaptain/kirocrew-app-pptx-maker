@@ -98,7 +98,7 @@
         "view_styles": "スタイル",
         "view_templates": "テンプレート",
         "soffice_path": "LibreOffice のパス",
-        "soffice_path_tip": "PPTX Maker が LibreOffice を自動で見つけられない場合のみ必要です。soffice プログラムのフルパスを指定します (例: D:\\LibreOffice\\program\\soffice.exe)。保存したら、セットアップカードで「再確認」を選んでください。",
+        "soffice_path_tip": "PPTX Maker が LibreOffice を自動で見つけられない場合のみ必要です。soffice プログラムのフルパスを指定します (例: /opt/libreoffice26.8/program/soffice)。保存したら、セットアップカードで「再確認」を選んでください。",
         "soffice_path_placeholder": "自動で検出",
         "soffice_path_saved": "保存しました。使うにはセットアップカードで「再確認」を選んでください。"
       },

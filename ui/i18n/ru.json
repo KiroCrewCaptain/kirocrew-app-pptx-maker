@@ -104,7 +104,7 @@
         "view_styles": "Стили",
         "view_templates": "Шаблоны",
         "soffice_path": "Путь к LibreOffice",
-        "soffice_path_tip": "Нужен, только если PPTX Maker не находит LibreOffice сам: полный путь к его программе soffice, например D:\\LibreOffice\\program\\soffice.exe. После сохранения нажмите «Проверить снова» на карточке настройки.",
+        "soffice_path_tip": "Нужен, только если PPTX Maker не находит LibreOffice сам: полный путь к его программе soffice, например /opt/libreoffice26.8/program/soffice. После сохранения нажмите «Проверить снова» на карточке настройки.",
         "soffice_path_placeholder": "Определяется автоматически",
         "soffice_path_saved": "Сохранено. Нажмите «Проверить снова» на карточке настройки, чтобы использовать его."
       },

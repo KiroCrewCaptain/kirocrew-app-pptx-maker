@@ -102,7 +102,7 @@
         "view_styles": "Estilos",
         "view_templates": "Plantillas",
         "soffice_path": "Ruta de LibreOffice",
-        "soffice_path_tip": "Solo hace falta si PPTX Maker no encuentra LibreOffice por sí mismo: la ruta completa de su programa soffice, por ejemplo D:\\LibreOffice\\program\\soffice.exe. Después de guardarla, elige Volver a comprobar en la tarjeta de configuración.",
+        "soffice_path_tip": "Solo hace falta si PPTX Maker no encuentra LibreOffice por sí mismo: la ruta completa de su programa soffice, por ejemplo /opt/libreoffice26.8/program/soffice. Después de guardarla, elige Volver a comprobar en la tarjeta de configuración.",
         "soffice_path_placeholder": "Se encuentra automáticamente",
         "soffice_path_saved": "Guardado. Elige Volver a comprobar en la tarjeta de configuración para usarla."
       },

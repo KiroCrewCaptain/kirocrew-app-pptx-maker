@@ -100,7 +100,7 @@
         "view_styles": "Styles",
         "view_templates": "Templates",
         "soffice_path": "LibreOffice path",
-        "soffice_path_tip": "Only needed when PPTX Maker cannot find LibreOffice by itself: the full path to its soffice program, such as D:\\LibreOffice\\program\\soffice.exe. Choose Re-check on the setup card after saving it.",
+        "soffice_path_tip": "Only needed when PPTX Maker cannot find LibreOffice by itself: the full path to its soffice program, such as /opt/libreoffice26.8/program/soffice. Choose Re-check on the setup card after saving it.",
         "soffice_path_placeholder": "Found automatically",
         "soffice_path_saved": "Saved. Choose Re-check on the setup card to use it."
       },

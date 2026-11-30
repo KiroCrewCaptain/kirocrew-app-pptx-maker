@@ -100,7 +100,7 @@
         "view_styles": "शैलियाँ",
         "view_templates": "टेम्पलेट",
         "soffice_path": "LibreOffice पथ",
-        "soffice_path_tip": "सिर्फ़ तब ज़रूरी है जब PPTX Maker खुद LibreOffice न ढूँढ पाए: उसके soffice प्रोग्राम का पूरा पथ, जैसे D:\\LibreOffice\\program\\soffice.exe। सहेजने के बाद सेटअप कार्ड पर \"फिर जाँचें\" चुनें।",
+        "soffice_path_tip": "सिर्फ़ तब ज़रूरी है जब PPTX Maker खुद LibreOffice न ढूँढ पाए: उसके soffice प्रोग्राम का पूरा पथ, जैसे /opt/libreoffice26.8/program/soffice। सहेजने के बाद सेटअप कार्ड पर \"फिर जाँचें\" चुनें।",
         "soffice_path_placeholder": "अपने-आप मिलता है",
         "soffice_path_saved": "सहेजा गया। इसका इस्तेमाल करने के लिए सेटअप कार्ड पर \"फिर जाँचें\" चुनें।"
       },

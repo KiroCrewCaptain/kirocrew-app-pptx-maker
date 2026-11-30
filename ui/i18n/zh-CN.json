@@ -98,7 +98,7 @@
         "view_styles": "风格",
         "view_templates": "模板",
         "soffice_path": "LibreOffice 路径",
-        "soffice_path_tip": "仅当 PPTX Maker 自己找不到 LibreOffice 时才需要：填写其 soffice 程序的完整路径，例如 D:\\LibreOffice\\program\\soffice.exe。保存后，在设置卡片上选择“重新检查”。",
+        "soffice_path_tip": "仅当 PPTX Maker 自己找不到 LibreOffice 时才需要：填写其 soffice 程序的完整路径，例如 /opt/libreoffice26.8/program/soffice。保存后，在设置卡片上选择“重新检查”。",
         "soffice_path_placeholder": "自动查找",
         "soffice_path_saved": "已保存。在设置卡片上选择“重新检查”即可使用。"
       },

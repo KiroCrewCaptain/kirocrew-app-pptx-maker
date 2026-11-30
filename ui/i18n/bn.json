@@ -100,7 +100,7 @@
         "view_styles": "শৈলী",
         "view_templates": "টেমপ্লেট",
         "soffice_path": "LibreOffice পাথ",
-        "soffice_path_tip": "শুধু তখনই দরকার, যখন PPTX Maker নিজে LibreOffice খুঁজে পায় না: এর soffice প্রোগ্রামের সম্পূর্ণ পাথ, যেমন D:\\LibreOffice\\program\\soffice.exe। সংরক্ষণের পর সেটআপ কার্ডে \"আবার যাচাই করুন\" বেছে নিন।",
+        "soffice_path_tip": "শুধু তখনই দরকার, যখন PPTX Maker নিজে LibreOffice খুঁজে পায় না: এর soffice প্রোগ্রামের সম্পূর্ণ পাথ, যেমন /opt/libreoffice26.8/program/soffice। সংরক্ষণের পর সেটআপ কার্ডে \"আবার যাচাই করুন\" বেছে নিন।",
         "soffice_path_placeholder": "নিজে থেকে খুঁজে পাওয়া যায়",
         "soffice_path_saved": "সংরক্ষিত হয়েছে। এটি ব্যবহার করতে সেটআপ কার্ডে \"আবার যাচাই করুন\" বেছে নিন।"
       },

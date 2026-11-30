@@ -102,7 +102,7 @@
         "view_styles": "Styles",
         "view_templates": "Modèles",
         "soffice_path": "Chemin de LibreOffice",
-        "soffice_path_tip": "Utile seulement si PPTX Maker ne trouve pas LibreOffice tout seul : le chemin complet de son programme soffice, par exemple D:\\LibreOffice\\program\\soffice.exe. Après l’enregistrement, choisissez Vérifier à nouveau sur la carte de configuration.",
+        "soffice_path_tip": "Utile seulement si PPTX Maker ne trouve pas LibreOffice tout seul : le chemin complet de son programme soffice, par exemple /opt/libreoffice26.8/program/soffice. Après l’enregistrement, choisissez Vérifier à nouveau sur la carte de configuration.",
         "soffice_path_placeholder": "Trouvé automatiquement",
         "soffice_path_saved": "Enregistré. Choisissez Vérifier à nouveau sur la carte de configuration pour l’utiliser."
       },
