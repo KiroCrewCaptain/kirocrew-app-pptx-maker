@@ -131,7 +131,7 @@
         "hint_update_kirocrew": "This Kiro Crew is too old for this step. Update Kiro Crew, then choose Retry.",
         "hint_sandbox": "PPTX Maker runs the engine only inside Kiro Crew's sandbox, and the sandbox could not start here. Fix the cause shown above, then choose Retry.",
         "hint_disk": "Free up at least {{need}} on that disk, then choose Retry.",
-        "hint_network": "Check that this computer can reach codeload.github.com, pypi.org, d1.awsstatic.com and registry.npmjs.org, then choose Retry.",
+        "hint_network": "Check that this computer can reach codeload.github.com, pypi.org and d1.awsstatic.com, then choose Retry.",
         "hint_uv_missing": "Kiro Crew's install is missing its uv tool. Reinstall Kiro Crew, then choose Retry.",
         "hint_retry": "Choose Retry. If it fails again, the message above says why.",
         "hint_rebuild": "Choose Retry: PPTX Maker rebuilds the engine's environment and tests it again.",

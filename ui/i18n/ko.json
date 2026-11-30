@@ -129,7 +129,7 @@
         "hint_update_kirocrew": "이 Kiro Crew는 이 단계에 비해 너무 오래되었습니다. Kiro Crew를 업데이트한 다음 다시 시도를 선택하세요.",
         "hint_sandbox": "PPTX Maker는 Kiro Crew의 샌드박스 안에서만 엔진을 실행하는데, 이 컴퓨터에서는 샌드박스를 시작할 수 없었습니다. 위에 표시된 원인을 해결한 다음 다시 시도를 선택하세요.",
         "hint_disk": "해당 디스크에서 {{need}} 이상을 확보한 다음 다시 시도를 선택하세요.",
-        "hint_network": "이 컴퓨터가 codeload.github.com, pypi.org, d1.awsstatic.com, registry.npmjs.org에 접속할 수 있는지 확인한 다음 다시 시도를 선택하세요.",
+        "hint_network": "이 컴퓨터가 codeload.github.com, pypi.org, d1.awsstatic.com에 접속할 수 있는지 확인한 다음 다시 시도를 선택하세요.",
         "hint_uv_missing": "Kiro Crew 설치에 uv 도구가 없습니다. Kiro Crew를 다시 설치한 다음 다시 시도를 선택하세요.",
         "hint_retry": "다시 시도를 선택하세요. 또 실패하면 위 메시지에 이유가 나옵니다.",
         "hint_rebuild": "다시 시도를 선택하세요. PPTX Maker가 엔진 환경을 다시 만들고 다시 테스트합니다.",

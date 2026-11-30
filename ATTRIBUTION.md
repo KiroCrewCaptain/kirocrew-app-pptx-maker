@@ -47,9 +47,15 @@ updates them with the pin.
 
 ## Icon sets
 
-The setup downloads the two icon sets the engine's scripts name, each pinned by
-sha256 and size in `backend/icon_packs.py`, from their publishers, and nothing of
-either is redistributed here: the AWS Architecture Icons (from `d1.awsstatic.com`,
-under AWS's terms for those icons), and Google's Material Symbols as published by
-the `marella/material-symbols` project on npm (`@material-symbols/svg-400`,
-Apache-2.0).
+The engine's scripts name two icon sets, each pinned by sha256 and size in
+`backend/icon_packs.py`:
+
+- Google's Material Symbols ship in this repository, in
+  `bundled/material-symbols/`. The archive is the `@material-symbols/svg-400`
+  0.49.0 package as the `marella/material-symbols` project published it, byte for
+  byte, under the Apache License 2.0. Its `LICENSE` and a `NOTICE` saying where it
+  came from sit beside it.
+- The AWS Architecture Icons are not redistributed here. The setup downloads them
+  from AWS's own host (`d1.awsstatic.com`), under AWS's terms for those icons. The
+  zip carries no license, and AWS offers the set for drawing architecture diagrams
+  with no grant to redistribute it.

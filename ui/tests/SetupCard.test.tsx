@@ -192,7 +192,8 @@ describe('SetupCard', () => {
     )
     await renderCard()
     expect(await screen.findByText('Found at /Applications/LibreOffice.app/Contents/MacOS/soffice')).toBeTruthy()
-    expect(screen.getByText(/codeload\.github\.com, pypi\.org, d1\.awsstatic\.com and registry\.npmjs\.org/)).toBeTruthy()
+    expect(screen.getByText(/codeload\.github\.com, pypi\.org and d1\.awsstatic\.com, then/)).toBeTruthy()
+    expect(screen.queryByText(/npmjs/)).toBeNull()
   })
 
   it('keeps a failed thumbnail step visible once the rest is ready', async () => {

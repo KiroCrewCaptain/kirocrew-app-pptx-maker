@@ -1,0 +1,16 @@
+Material Symbols, bundled with PPTX Maker for its Material icon pack.
+
+material-symbols-svg-400-0.49.0.tgz is the npm package @material-symbols/svg-400,
+version 0.49.0, published by the marella/material-symbols project
+(https://github.com/marella/material-symbols). It is kept byte for byte as
+published: 1,939,520 bytes, sha256
+6ff7b8727baecc57c5e0f83e969d440e8fe5dde82ac279b02c98d6c45e67d113.
+PPTX Maker checks both before every use (backend/icon_packs.py, ARCHIVES).
+
+The icons are Google's Material Symbols
+(https://github.com/google/material-design-icons). They are licensed under the
+Apache License, Version 2.0. The license text is in LICENSE beside this file,
+copied unchanged from package/LICENSE inside the archive.
+
+The archive is not modified. PPTX Maker reads only its package/outlined/*.svg
+files, into the pack the presentation engine's own script builds from them.

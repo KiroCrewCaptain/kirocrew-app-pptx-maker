@@ -129,7 +129,7 @@
         "hint_update_kirocrew": "この Kiro Crew はこの手順には古すぎます。Kiro Crew を更新してから「再試行」を選んでください。",
         "hint_sandbox": "PPTX Maker はエンジンを Kiro Crew のサンドボックス内でのみ実行しますが、ここではサンドボックスを起動できませんでした。上に表示された原因を解決してから「再試行」を選んでください。",
         "hint_disk": "そのディスクの空き容量を {{need}} 以上確保してから「再試行」を選んでください。",
-        "hint_network": "このコンピューターから codeload.github.com、pypi.org、d1.awsstatic.com、registry.npmjs.org にアクセスできることを確認してから「再試行」を選んでください。",
+        "hint_network": "このコンピューターから codeload.github.com、pypi.org、d1.awsstatic.com にアクセスできることを確認してから「再試行」を選んでください。",
         "hint_uv_missing": "Kiro Crew のインストールに uv ツールがありません。Kiro Crew を再インストールしてから「再試行」を選んでください。",
         "hint_retry": "「再試行」を選んでください。再び失敗した場合は、上のメッセージに理由が表示されます。",
         "hint_rebuild": "「再試行」を選んでください。PPTX Maker がエンジンの環境を作り直してもう一度テストします。",

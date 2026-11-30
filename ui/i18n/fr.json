@@ -133,7 +133,7 @@
         "hint_update_kirocrew": "Ce Kiro Crew est trop ancien pour cette étape. Mettez Kiro Crew à jour, puis choisissez Réessayer.",
         "hint_sandbox": "PPTX Maker n’exécute le moteur que dans le bac à sable de Kiro Crew, et ce bac à sable n’a pas pu démarrer ici. Corrigez la cause indiquée ci-dessus, puis choisissez Réessayer.",
         "hint_disk": "Libérez au moins {{need}} sur ce disque, puis choisissez Réessayer.",
-        "hint_network": "Vérifiez que cet ordinateur peut joindre codeload.github.com, pypi.org, d1.awsstatic.com et registry.npmjs.org, puis choisissez Réessayer.",
+        "hint_network": "Vérifiez que cet ordinateur peut joindre codeload.github.com, pypi.org et d1.awsstatic.com, puis choisissez Réessayer.",
         "hint_uv_missing": "Il manque l’outil uv à l’installation de Kiro Crew. Réinstallez Kiro Crew, puis choisissez Réessayer.",
         "hint_retry": "Choisissez Réessayer. Si l’échec se reproduit, le message ci-dessus en donne la raison.",
         "hint_rebuild": "Choisissez Réessayer : PPTX Maker reconstruit l’environnement du moteur et le teste à nouveau.",
