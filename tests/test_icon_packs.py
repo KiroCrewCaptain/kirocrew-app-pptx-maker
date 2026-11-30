@@ -17,6 +17,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import locale
 import shutil
 import sys
 import tarfile
@@ -49,6 +50,17 @@ def engine_tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(paths, "engine_mcp_dir", lambda: mcp)
     monkeypatch.setattr(paths, "engine_python", lambda: Path(sys.executable))
     return skill
+
+
+def _manifest(pack: Path) -> dict:
+    """The pack's manifest, read as the engine reads it: in the default encoding.
+
+    The engine's script writes it with a bare ``open(path, "w")`` and the engine's
+    asset loader reads it with a bare ``open(path)``, so both use the locale's
+    encoding (cp1252 on a Windows runner, where its em dash is byte 0x97).
+    """
+    with open(pack / "manifest.json", encoding=locale.getpreferredencoding(False)) as handle:
+        return json.load(handle)
 
 
 def _aws_zip(path: Path) -> Path:
@@ -103,7 +115,7 @@ class TestTheEnginesScripts:
         archive = _aws_zip(tmp_path / "aws.zip")
         pack, error = icon_packs.build_pack("aws", archive)
         assert error == "" and pack is not None, error
-        manifest = json.loads((pack / "manifest.json").read_text(encoding="utf-8"))
+        manifest = _manifest(pack)
         assert manifest["source"] == "aws"
         assert sorted(i["file"] for i in manifest["icons"]) == [
             "AWS-Cloud-logo_32.svg",
@@ -123,7 +135,7 @@ class TestTheEnginesScripts:
         archive = _material_tgz(tmp_path / "material.tgz")
         pack, error = icon_packs.build_pack("material", archive)
         assert error == "" and pack is not None, error
-        manifest = json.loads((pack / "manifest.json").read_text(encoding="utf-8"))
+        manifest = _manifest(pack)
         assert manifest["source"] == "material"
         assert sorted(i["file"] for i in manifest["icons"]) == ["arrow_back-fill.svg", "search.svg"]
         assert sorted(p.name for p in pack.iterdir()) == [

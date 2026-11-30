@@ -47,8 +47,14 @@ def test_venv_ready_sees_a_windows_venv(monkeypatch, tmp_path):
     monkeypatch.setattr(platform_compat, "IS_WINDOWS", True)
     assert provision._venv_ready(tmp_path) is False
 
-    _make_windows_interpreter(tmp_path)
+    interpreter = _make_windows_interpreter(tmp_path)
+    # A venv also names its base interpreter, which must still be there.
+    base = tmp_path / "base-python"
+    base.mkdir()
+    (interpreter.parent.parent / "pyvenv.cfg").write_text(f"home = {base}\n", encoding="utf-8")
     assert provision._venv_ready(tmp_path) is True
+    base.rmdir()
+    assert provision._venv_ready(tmp_path) is False
 
 
 def test_preview_launcher_resolves_the_windows_interpreter(monkeypatch, tmp_path):

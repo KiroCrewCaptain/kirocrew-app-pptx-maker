@@ -691,7 +691,20 @@ describe('PptxMakerPage', () => {
     const input = await screen.findByDisplayValue('/home/u/decks')
     await userEvent.clear(input)
     await userEvent.type(input, '/tmp/decks')
-    await userEvent.click(screen.getByText('Save'))
+    // The first Save is the deck folder's; the LibreOffice path has its own.
+    await userEvent.click(screen.getAllByText('Save')[0])
     await waitFor(() => expect(mockApi.setDeckRoot).toHaveBeenCalledWith('/tmp/decks'))
+  })
+
+  it('saves a LibreOffice path for a copy PPTX Maker cannot find itself', async () => {
+    mockApi.setSofficePath.mockResolvedValue({ saved: true, sofficePath: 'D:\\LO\\soffice.exe' })
+    await renderPage()
+    await screen.findByTestId('page-header')
+    await userEvent.click(screen.getByText('Settings'))
+    const input = await screen.findByLabelText('LibreOffice path')
+    await userEvent.type(input, 'D:\\LO\\soffice.exe')
+    await userEvent.click(screen.getAllByText('Save')[1])
+    await waitFor(() => expect(mockApi.setSofficePath).toHaveBeenCalledWith('D:\\LO\\soffice.exe'))
+    expect(await screen.findByText(/Choose Re-check on the setup card/)).toBeTruthy()
   })
 })

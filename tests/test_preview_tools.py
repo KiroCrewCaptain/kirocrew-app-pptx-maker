@@ -461,8 +461,13 @@ class TestSofficeIsReportedNotInstalled:
         # A Debian os-release, so the Linux leg never reads the developer's own host.
         preview_tools._linux_soffice_hint.cache_clear()
         try:
-            with mock.patch.object(
-                os_deps.platform, "freedesktop_os_release", return_value={"ID": "debian"}
+            with (
+                mock.patch.object(
+                    os_deps.platform, "freedesktop_os_release", return_value={"ID": "debian"}
+                ),
+                # The Windows branch asks for winget by name; this host's which()
+                # cannot run its Windows code path.
+                mock.patch.object(preview_tools.shutil, "which", return_value=None),
             ):
                 for platform_name in ("darwin", "linux", "win32"):
                     with mock.patch.object(preview_tools.sys, "platform", platform_name):
