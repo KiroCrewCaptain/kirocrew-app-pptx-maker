@@ -130,6 +130,23 @@ class TestSavedState:
         assert "timeout" in saved["steps"]["engine"]["error"]
         assert str(ss.state_path()) in fake_host.files.writes
 
+    def test_a_failed_last_save_still_shows_the_real_cause(
+        self, steps: Steps, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A full disk can refuse the save after a step fails; the file then still says
+        "running", and the cause must not turn into "interrupted" when the run ends."""
+        real_save = ss.save
+
+        def save_until_the_engine_finishes(state: dict[str, Any]) -> None:
+            if state["steps"]["engine"]["state"] in (ss.PENDING, ss.RUNNING):
+                real_save(state)
+
+        monkeypatch.setattr(ss, "save", save_until_the_engine_finishes)
+        steps.outcomes["engine"] = _fail("OSError: [Errno 28] No space left on device")
+        engine_view = next(s for s in _run()["steps"] if s["id"] == "engine")
+        assert engine_view["state"] == ss.ERROR
+        assert "No space left on device" in engine_view["error"]
+
     def test_the_state_survives_a_restart(self, steps: Steps) -> None:
         steps.outcomes["engine"] = _fail("boom")
         _run()

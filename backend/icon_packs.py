@@ -271,8 +271,12 @@ def provisioned(target: Path, tag: str) -> dict[str, bool]:
     }
 
 
-def write_marker(target: Path, tag: str, installed: dict[str, bool]) -> None:
-    """Record which packs are installed for *tag*. A failed write is logged, not raised."""
+def write_marker(target: Path, tag: str, installed: dict[str, bool]) -> str:
+    """Record which packs are installed for *tag*: ``""``, or why it could not be written.
+
+    The marker is what tells a later run, and "ready", that a pack is in place, so a
+    pack whose marker could not be written does not count as installed.
+    """
     try:
         _host.atomic_write(
             _marker_path(target),
@@ -283,6 +287,8 @@ def write_marker(target: Path, tag: str, installed: dict[str, bool]) -> None:
         )
     except OSError as exc:
         logger.debug("pptx-maker: icon marker write failed: %s", exc)
+        return f"cannot record the installed icon packs in {_marker_path(target)}: {exc}"
+    return ""
 
 
 def _leftovers(destination: Path) -> list[Path]:
@@ -402,6 +408,8 @@ class InstallOutcome:
     per_source: dict[str, str]
     error: str = ""
     in_use: bool = False
+    #: The engine's icon folder this run installed into; ``None`` when it had none.
+    target: Path | None = None
 
 
 def install(
@@ -410,8 +418,11 @@ def install(
     """Install every pack not already installed for this engine version (all with *force*).
 
     Each source runs to the end even when another failed, so one blocked host costs
-    one pack, not both. *on_progress* receives the per-source states as they change.
-    Raises ``_host.SandboxUnavailableError`` when the gateway refuses a build.
+    one pack, not both. A pack this run could not replace is still recorded as
+    installed when the previous one is in place for this engine version, so a failed
+    forced rebuild never makes a working pack read as missing. *on_progress* receives
+    the per-source states as they change. Raises ``_host.SandboxUnavailableError``
+    when the gateway refuses a build.
     """
     target = target_dir()
     if target is None:
@@ -419,10 +430,12 @@ def install(
     try:
         target.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
-        return InstallOutcome(False, {}, f"cannot create the icon folder {target}: {exc}")
+        cause = f"cannot create the icon folder {target}: {exc}"
+        return InstallOutcome(False, {}, cause, target=target)
     tag = engine.engine_tag()
-    already = {} if force else provisioned(target, tag)
-    installed = dict(already)
+    previous = provisioned(target, tag)
+    already = {} if force else previous
+    installed = dict(previous)
     states = {source: ("done" if already.get(source) else "pending") for source in SOURCES}
     on_progress(dict(states))
     errors: list[str] = []
@@ -451,12 +464,17 @@ def install(
             states[source] = "error"
             errors.append(error)
             log.append(error)
-            installed[source] = False
+            # The previous pack is still in place when its replacement failed.
+            pack_kept = (target / source / "manifest.json").is_file()
+            installed[source] = bool(previous.get(source)) and pack_kept
         else:
             states[source] = "done"
             installed[source] = True
             log.append(f"[{source}] ready")
         on_progress(dict(states))
-    write_marker(target, tag, installed)
-    ok = all(installed.get(source) for source in SOURCES)
-    return InstallOutcome(ok, dict(states), "\n".join(errors), in_use)
+    marker_error = write_marker(target, tag, installed)
+    if marker_error:
+        errors.append(marker_error)
+        log.append(marker_error)
+    ok = not errors and all(installed.get(source) for source in SOURCES)
+    return InstallOutcome(ok, dict(states), "\n".join(errors), in_use, target)

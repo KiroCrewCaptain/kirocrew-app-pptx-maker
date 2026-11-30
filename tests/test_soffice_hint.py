@@ -219,6 +219,16 @@ def test_deps_carry_the_probed_manager(linux_host, monkeypatch) -> None:
     assert routes._deps_status()["hints"] == {"soffice": "sudo yum install -y libreoffice"}
 
 
+def test_deps_give_no_bare_command_to_a_user_who_cannot_run_it(linux_host, monkeypatch) -> None:
+    """``/deps`` has no wording to say "ask an administrator", so it gives no command."""
+    from backend import routes
+
+    linux_host({"ID": "ubuntu", "ID_LIKE": "debian"}, privilege="none")
+    monkeypatch.setattr(routes.engine, "optional_dep_path", lambda name: None)
+    assert routes._deps_status()["hints"] == {}
+    assert preview_tools.soffice_hint() is None
+
+
 @pytest.mark.parametrize("release", [_LEAP, {"ID": "arch"}], ids=["suse-leap", "arch"])
 def test_deps_omit_a_hint_with_no_command(linux_host, monkeypatch, release) -> None:
     """``/deps`` drops the hint key rather than sending an empty command."""

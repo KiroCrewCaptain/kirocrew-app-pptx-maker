@@ -208,7 +208,9 @@ LibreOffice on this computer; run it, then choose **Re-check**.
 **LibreOffice is installed, but the card says it is not found.**
 Enter the full path of its `soffice` program in **Settings → LibreOffice path**
 (for example `D:\LibreOffice\program\soffice.exe`), save, then choose
-**Re-check** on the card.
+**Re-check** on the card. On Windows the setup runs the `soffice.com` that
+LibreOffice installs beside `soffice.exe`, because the `.exe` never answers when
+another program reads its output.
 
 **The agent says its slide tool went offline, and stops after the outline.**
 The icon packs are not installed. Finish the setup card's **Install the icon

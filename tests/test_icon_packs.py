@@ -508,6 +508,50 @@ class TestInstall:
         assert outcome.in_use is True
         assert "could not be replaced: the previous pack is in use" in outcome.error
 
+    def test_a_failed_forced_rebuild_keeps_the_working_pack_recorded(
+        self, target, monkeypatch, tmp_path
+    ) -> None:
+        """The previous pack stays in place when its replacement cannot move in, and it
+        still serves this engine version, so it must not read as missing afterwards."""
+        self._fake(monkeypatch, tmp_path)
+        assert icon_packs.install(force=False, log=[], on_progress=lambda s: None).ok
+        real = icon_packs.relocate_pack
+
+        def relocate(generated: Path, destination: Path) -> None:
+            if destination.name == "aws":
+                raise icon_packs.PackInUse(13, "the previous pack is in use")
+            real(generated, destination)
+
+        monkeypatch.setattr(icon_packs, "relocate_pack", relocate)
+        outcome = icon_packs.install(force=True, log=[], on_progress=lambda s: None)
+        assert outcome.ok is False and outcome.in_use is True
+        assert outcome.per_source == {"aws": "error", "material": "done"}
+        assert icon_packs.provisioned(target, "v0.3.8") == {"aws": True, "material": True}
+        assert outcome.target == target
+
+    def test_a_pack_that_was_never_installed_stays_missing_after_a_failure(
+        self, target, monkeypatch, tmp_path
+    ) -> None:
+        self._fake(monkeypatch, tmp_path, fail={"aws": "fetch"})
+        icon_packs.install(force=True, log=[], on_progress=lambda s: None)
+        assert "aws" not in icon_packs.provisioned(target, "v0.3.8")
+
+    def test_a_marker_that_cannot_be_written_fails_the_install(
+        self, target, monkeypatch, tmp_path
+    ) -> None:
+        """Without the marker no later run, and not "ready", sees the packs, so the
+        step must not read as done with nothing to say why."""
+        self._fake(monkeypatch, tmp_path)
+
+        def refuse(path, data, **_kwargs) -> None:
+            raise OSError(28, "No space left on device")
+
+        monkeypatch.setattr(icon_packs._host, "atomic_write", refuse)
+        outcome = icon_packs.install(force=False, log=[], on_progress=lambda s: None)
+        assert outcome.ok is False
+        assert "cannot record the installed icon packs" in outcome.error
+        assert "No space left on device" in outcome.error
+
     def test_a_not_ready_engine_is_an_error_not_a_crash(self, monkeypatch) -> None:
         monkeypatch.setattr(engine, "user_config_dir", lambda: None)
         outcome = icon_packs.install(force=False, log=[], on_progress=lambda s: None)

@@ -218,12 +218,15 @@ def soffice_hint_for_host() -> dict[str, str]:
 
 
 def soffice_hint() -> str | None:
-    """The install command for LibreOffice on this host, or ``None`` when there is none.
+    """The install command for LibreOffice this user can run, or ``None``.
 
-    The command half of :func:`soffice_hint_for_host`, for ``/deps``. ``None`` means
-    there is no command to give, only the download page.
+    The command half of :func:`soffice_hint_for_host`, for ``/deps``, which carries a
+    bare command and no wording around it. ``None`` when there is only the download
+    page, and when the command needs an administrator this user is not: handing it out
+    bare would be the ``sudo`` advice the setup card words as "ask an administrator".
     """
-    return soffice_hint_for_host().get("command")
+    hint = soffice_hint_for_host()
+    return hint.get("command") if hint.get("code") == HINT_COMMAND else None
 
 
 def _engine_python() -> Path | None:

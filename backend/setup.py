@@ -376,7 +376,7 @@ def _step_pdftoppm(state: dict[str, Any], *, force_icons: bool) -> StepOutcome:
         made = engine.run_engine_snippet(_SAMPLE_PDF_SNIPPET, [str(pdf)], timeout=PROBE_TIMEOUT)
         if made is None or made.returncode != 0 or not _starts_with(pdf, b"%PDF"):
             detail = _tail((made.stderr if made else "") or "")
-            return _failed(f"the sample PDF could not be written: {detail}", HINT_REBUILD, log)
+            return _failed(f"the sample PDF could not be written: {detail}", HINT_RETRY, log)
     prefix = work / "page"
     for old in work.glob("page-*.png"):
         old.unlink(missing_ok=True)
@@ -396,7 +396,7 @@ def _step_pdftoppm(state: dict[str, Any], *, force_icons: bool) -> StepOutcome:
 def _icons_still_done(state: dict[str, Any], *, force_icons: bool) -> bool:
     record = state["steps"]["icons"]
     target = record["detail"].get("target")
-    if force_icons or record["state"] != ss.DONE or not isinstance(target, str):
+    if force_icons or record["state"] != ss.DONE or not isinstance(target, str) or not target:
         return False
     done = icon_packs.provisioned(Path(target), engine.engine_tag())
     return all(done.get(source) for source in icon_packs.SOURCES)
@@ -412,7 +412,7 @@ def _step_icons(state: dict[str, Any], *, force_icons: bool) -> StepOutcome:
         _publish(state)
 
     outcome = icon_packs.install(force=force_icons, log=log, on_progress=progress)
-    target = icon_packs.target_dir()
+    target = outcome.target
     detail = {"perSource": outcome.per_source, "target": str(target) if target else ""}
     if outcome.ok:
         return _done(log, **detail)
@@ -501,7 +501,9 @@ _STEPS: dict[str, tuple[_StepFn, Callable[..., bool]]] = {
 _lock = threading.Lock()
 _running = False
 _current: str | None = None
-#: The state the running job is writing, so a status read sees progress at once.
+#: The state the last run wrote, kept in memory after it ends, so a status read sees
+#: progress at once and still sees each step's real cause when the file could not be
+#: saved (a full disk). Cleared when the next run starts; a new gateway reads the file.
 _live: dict[str, Any] | None = None
 
 
@@ -535,17 +537,17 @@ def run(*, force_icons: bool = False) -> None:
 
     BLOCKING, on a worker thread. Never raises: every failure is a step's error.
     """
-    global _running, _current, _live
+    global _running, _current
     try:
         _run_steps(force_icons=force_icons)
     except Exception as exc:  # noqa: BLE001 - a background run must not vanish silently
         logger.warning("pptx-maker: setup failed: %s", exc, exc_info=True)
         _host.audit("setup", "failed", error=str(exc))
     finally:
+        # `_live` stays: it is this run's last state, and the file may lack it.
         with _lock:
             _running = False
             _current = None
-            _live = None
 
 
 def _run_steps(*, force_icons: bool) -> None:

@@ -82,6 +82,40 @@ def test_a_windows_install_root_is_found(monkeypatch, tmp_path: Path, no_path_so
     assert soffice.discover() == soffice.Found(str(exe), soffice.SOURCE_INSTALL)
 
 
+def test_a_windows_soffice_exe_runs_through_the_console_program_beside_it(
+    monkeypatch, tmp_path: Path, no_path_soffice
+) -> None:
+    """``soffice.exe`` never answers with its output piped; ``soffice.com`` does."""
+    root = tmp_path / "LibreOffice" / "program"
+    monkeypatch.setattr(platform_compat, "IS_WINDOWS", True)
+    monkeypatch.setattr(engine, "_SOFFICE_WINDOWS_DIRS", (str(root),))
+    root.mkdir(parents=True)
+    exe = root / "soffice.exe"
+    exe.write_bytes(b"MZ")
+    assert soffice.discover() == soffice.Found(str(exe), soffice.SOURCE_INSTALL)
+    com = root / "soffice.com"
+    com.write_bytes(b"MZ")
+    assert soffice.discover() == soffice.Found(str(com), soffice.SOURCE_INSTALL)
+    # The owner's setting names the .exe too, and is listed once, as the .com.
+    own = tmp_path / "D" / "LibreOffice" / "program"
+    own.mkdir(parents=True)
+    (own / "soffice.exe").write_bytes(b"MZ")
+    (own / "soffice.com").write_bytes(b"MZ")
+    found = soffice.candidates(str(own / "soffice.exe"))
+    assert found[-1] == soffice.Found(str(own / "soffice.com"), soffice.SOURCE_OWNER)
+    assert len(found) == 2
+
+
+def test_the_console_program_is_only_swapped_on_windows(monkeypatch, tmp_path: Path) -> None:
+    (tmp_path / "soffice.exe").write_bytes(b"MZ")
+    (tmp_path / "soffice.com").write_bytes(b"MZ")
+    monkeypatch.setattr(platform_compat, "IS_WINDOWS", False)
+    assert soffice.console_entry(str(tmp_path / "soffice.exe")) == str(tmp_path / "soffice.exe")
+    monkeypatch.setattr(platform_compat, "IS_WINDOWS", True)
+    assert soffice.console_entry(str(tmp_path / "soffice.exe")) == str(tmp_path / "soffice.com")
+    assert soffice.console_entry(str(tmp_path / "soffice")) == str(tmp_path / "soffice")
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX executable bits")
 def test_the_owner_path_comes_last(monkeypatch, tmp_path: Path, no_path_soffice) -> None:
     monkeypatch.setattr(platform_compat, "IS_WINDOWS", False)

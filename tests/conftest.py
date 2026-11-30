@@ -49,6 +49,22 @@ def fake_host(monkeypatch: pytest.MonkeyPatch) -> FakeHost:
 
 
 @pytest.fixture(autouse=True)
+def idle_setup_runner() -> Iterator[None]:
+    """Each test starts as a fresh gateway does: no run going, no last run in memory."""
+    from backend import setup
+
+    def idle() -> None:
+        with setup._lock:
+            setup._running = False
+            setup._current = None
+            setup._live = None
+
+    idle()
+    yield
+    idle()
+
+
+@pytest.fixture(autouse=True)
 def app_ctx(
     tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
 ) -> Iterator[FakeCtx]:

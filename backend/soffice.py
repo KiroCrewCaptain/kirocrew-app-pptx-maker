@@ -25,6 +25,10 @@ reachable by
 the managed launcher (:func:`.preview_tools.write_soffice_launcher`) after it
 passed ``soffice --headless --version`` in the sandbox. Nothing is installed here.
 
+On Windows a ``soffice.exe`` is run through the ``soffice.com`` installed beside it
+(:func:`console_entry`): the ``.exe`` is LibreOffice's windowed launcher and never
+answers with its output piped.
+
 Filesystem probes only; BLOCKING, so callers are off the event loop.
 """
 
@@ -76,6 +80,25 @@ def _executable(path: str) -> bool:
     if platform_compat.IS_WINDOWS:
         return candidate.suffix.lower() in (".exe", ".com")
     return os.access(candidate, os.X_OK)
+
+
+def console_entry(path: str) -> str:
+    """The program to run for *path*: on Windows, the ``soffice.com`` beside a ``soffice.exe``.
+
+    ``soffice.exe`` is LibreOffice's windowed launcher. Started with its output piped,
+    as the self-test and the engine start it, ``--headless --version`` never returned
+    (Windows Server 2022, LibreOffice 26.8.2.2: nothing within 120 s), while the
+    ``soffice.com`` every Windows install puts beside it answered in about 2 s. A
+    ``PATH`` lookup already prefers the ``.com`` (``PATHEXT`` lists it first); a fixed
+    install location or the owner's setting names the ``.exe``, so it is mapped here.
+    """
+    if platform_compat.IS_WINDOWS:
+        folder, name = os.path.split(path)
+        if name.lower() == "soffice.exe":
+            twin = os.path.join(folder, "soffice.com")
+            if os.path.isfile(twin):
+                return twin
+    return path
 
 
 def _version_key(path: str) -> tuple[int, ...]:
@@ -140,6 +163,7 @@ def candidates(owner_path: str = "") -> list[Found]:
     seen: set[str] = set()
 
     def add(path: str, source: str) -> None:
+        path = console_entry(path)
         key = os.path.normcase(os.path.realpath(path))
         if key not in seen:
             seen.add(key)
