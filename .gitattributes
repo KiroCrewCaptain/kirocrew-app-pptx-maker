@@ -1,3 +1,0 @@
-# Kept byte for byte as the pinned engine commit has them (tests/test_icon_packs.py
-# checks their digests), so no checkout may rewrite their line endings.
-tests/fixtures/engine-scripts/** -text

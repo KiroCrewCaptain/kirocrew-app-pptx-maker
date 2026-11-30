@@ -1,7 +1,7 @@
 import { activeLocale, useAppApi, useChatLauncher, useImeGuard, useLanguageGeneration } from "@kirocrew/app-sdk";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, Copy, Download, ExternalLink, Layers, Loader2, MessageSquarePlus, Palette, Pencil, Pin, Plus, Presentation, Sparkles, Trash2, Type } from "lucide-react";
+import { AlertTriangle, Circle, CircleCheck, CircleX, Copy, ExternalLink, Layers, Loader2, MessageSquarePlus, Palette, Pencil, Pin, Plus, Presentation, RotateCw, Sparkles, Trash2, Type, Wrench } from "lucide-react";
 import * as ui from "@kirocrew/app-sdk/ui";
 import { Btn, Card, CardTitle, Clickable, EmptyState, ErrorNotice, InfoTip, Input, MarkdownRenderer, PageHeader, SearchInput, SegmentedControl, SendBtn, StatCard } from "@kirocrew/app-sdk/ui";
 import { Fragment, jsx, jsxs } from "react/jsx-runtime";
@@ -107,16 +107,24 @@ async function fetchArtifactJson(relative) {
 	return await (await send(artifactUrl(relative))).json();
 }
 var pptxMakerApi = {
+	/** Every setup step, and whether PPTX Maker is ready to make decks. */
+	setup: () => request("/setup"),
+	/** Run the one-click setup; it resumes at a failed step. Idempotent while it runs. */
+	startSetup: () => request("/setup", { method: "POST" }),
 	engine: () => request("/engine"),
-	provisionEngine: () => request("/engine/provision", { method: "POST" }),
 	deps: () => request("/deps"),
 	assets: () => request("/assets"),
-	provisionAssets: (force = false) => request(`/assets/provision${force ? "?force=true" : ""}`, { method: "POST" }),
 	config: () => request("/settings"),
 	setDeckRoot: (deckRoot) => request("/settings", {
 		method: "PUT",
 		headers: { "Content-Type": "application/json" },
 		body: JSON.stringify({ deckRoot })
+	}),
+	/** Set the LibreOffice path PPTX Maker uses when it finds none itself; `''` clears it. */
+	setSofficePath: (sofficePath) => request("/settings", {
+		method: "PUT",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({ sofficePath })
 	}),
 	decks: () => request("/decks"),
 	deck: (deckId) => request(`/deck?id=${encodeURIComponent(deckId)}`),
@@ -169,7 +177,7 @@ var pptxMakerApi = {
 * every child, so a language switch repaints the page without a reload.
 */
 var CATALOGS = {
-	bn: { apps: /* @__PURE__ */ JSON.parse("{\"pptxMaker\":{\"boardFrame\":{\"loading\":\"প্রাকদর্শন লোড হচ্ছে…\",\"thumbnail\":\"শৈলীর থাম্বনেইল\"},\"deckViewer\":{\"copy_folder_path\":\"ফোল্ডারের পাথ কপি করুন\",\"deck_not_found\":\"উপস্থাপনা পাওয়া যায়নি\",\"download_pptx\":\".pptx ডাউনলোড করুন\",\"folder_path_copied\":\"ফোল্ডারের পাথ কপি হয়েছে\",\"loading\":\"লোড হচ্ছে…\",\"no_slides_yet\":\"এখনও কোনও স্লাইড নেই\",\"slides_appear_as_the_agent_composes_them\":\"এজেন্ট স্লাইড সাজানোর সঙ্গে সঙ্গে সেগুলি এখানে দেখা যাবে।\",\"tab_art_direction\":\"শিল্প নির্দেশনা\",\"tab_brief\":\"সংক্ষিপ্তসার\",\"tab_outline\":\"রূপরেখা\",\"tab_slides\":\"স্লাইড\",\"unavailable\":\"এই ফলাফলটি পড়া গেল না।\"},\"libraryPanel\":{\"accepts_html\":\".html শৈলী নথি নেয়\",\"accepts_pptx\":\".pptx ফাইল নেয়\",\"built_in\":\"সঙ্গে আসা\",\"cancel\":\"বাতিল করুন\",\"delete\":\"মুছুন\",\"font_specimen\":\"Aa\",\"fonts\":\"হরফ: {{fonts}}\",\"import_style\":\"শৈলী আমদানি করুন\",\"import_template\":\"টেমপ্লেট আমদানি করুন\",\"layouts_one\":\"{{count}}টি বিন্যাস\",\"layouts_other\":\"{{count}}টি বিন্যাস\",\"loading\":\"লোড হচ্ছে…\",\"mine\":\"আপনার\",\"new_name\":\"নতুন নাম\",\"no_styles_yet\":\"এখনও কোনও শৈলী নেই\",\"no_templates_yet\":\"এখনও কোনও টেমপ্লেট নেই\",\"pin_style\":\"এই শৈলীটি পিন করুন\",\"pinned\":\"পিন করা\",\"reference_in_chat\":\"চ্যাটে এভাবে উল্লেখ করুন:\",\"rename\":\"নাম বদলান\",\"save\":\"সংরক্ষণ করুন\",\"select_a_style\":\"প্রাকদর্শনের জন্য একটি শৈলী বেছে নিন।\",\"select_a_template\":\"প্রাকদর্শনের জন্য একটি টেমপ্লেট বেছে নিন।\",\"style_preview\":\"শৈলীর প্রাকদর্শন\",\"styles\":\"শৈলী\",\"styles_tip\":\"শৈলী দৃশ্যগত মেজাজ ঠিক করে — রং, হরফ আর বিন্যাসের অনুভব। স্লাইড সাজানোর সময় এজেন্ট সেটিই মানে।\",\"templates\":\"টেমপ্লেট\",\"templates_tip\":\"টেমপ্লেট হল একটি .pptx স্লাইড মাস্টার। এটি থিমের রং, হরফ আর উপলব্ধ বিন্যাস ঠিক করে।\",\"unpin_style\":\"এই শৈলীটি আনপিন করুন\"},\"manifest\":{\"description\":\"চ্যাটে কেমন উপস্থাপনা চাও বলে দাও, আর সত্যিকারের একটি .pptx ফিরে পাও। একটি এজেন্ট তোমাকে কিছু প্রশ্ন করে, একটি সংক্ষিপ্তসার, একটি রূপরেখা ও একটি শিল্প নির্দেশনা লেখে, তারপর প্রতিটি স্লাইড সাজিয়ে ফাইলটি তৈরি করে — আর আলাপের পাশেই লাইভ প্রিভিউতে প্রতিটি ধাপের ফল তুমি দেখতে পাও। স্লাইডগুলো তৈরি হওয়ার সঙ্গে সঙ্গে অ্যানিমেটেড SVG হিসেবে দেখা যায়, তাই ডাউনলোডের অপেক্ষা না করেই উপস্থাপনাটা গড়ে উঠতে দেখা যায়। বারবার ব্যবহারযোগ্য শৈলী আর .pptx টেমপ্লেট দিয়ে একই লেখা তিনটি আলাদা উপস্থাপনার মতো দেখাতে পারে।\",\"display_name\":\"PPTX Maker\",\"use_case_1\":\"কোনো idea, URL বা source text-কে live slide preview ও পুনর্ব্যবহারযোগ্য visual style-সহ সত্যিকারের presentation-এ বদলান।\",\"configuration_1\":\"প্রথম ব্যবহারে pinned engine install করুন, আরও preview-এর জন্য চাইলে LibreOffice install করুন, output directory বেছে নিন এবং পুনর্ব্যবহারের জন্য HTML style বা PPTX template import করুন।\",\"highlight_1\":\"চ্যাট করেই একটি তৈরি .pptx পর্যন্ত পৌঁছাও — নির্দিষ্টকরণ মোড যত্ন করে পরিকল্পনা করে, চটজলদি মোড কোনো URL বা পেস্ট করা লেখা সোজা স্লাইডে বদলে দেয়\",\"highlight_2\":\"প্রতিটি ধাপের ফলের লাইভ প্রিভিউ: সংক্ষিপ্তসার, রূপরেখা, শিল্প নির্দেশনা, তারপর সাজানোর সময়েই অ্যানিমেটেড SVG হিসেবে স্লাইড\",\"highlight_3\":\"শৈলী চেহারার মেজাজ ঠিক করে আর .pptx টেমপ্লেট গড়ন ঠিক করে, তাই লেখা নতুন করে না লিখেই একটি উপস্থাপনার সাজ বদলে ফেলা যায়\",\"highlight_4\":\"নিজের HTML শৈলী বা আগে থেকে থাকা কোনো .pptx টেমপ্লেট আমদানি করো, আর এজেন্ট তার রং, ফন্ট ও লেআউট মেনে চলবে\",\"highlight_5\":\"ড্যাশবোর্ড ছেড়ে না গিয়েই তৈরি ফাইলটি ডাউনলোড করো বা তার ফোল্ডারের পাথ কপি করো\",\"highlight_6\":\"প্রকাশ্য spec-driven-presentation-maker ইঞ্জিনটিকে মুড়ে রাখে, sha256-পিন করা ভার্সনে নামানো হয়; হাতে কিছু ইনস্টল করার নেই\",\"page_label\":\"PPTX Maker\"},\"pptxMakerPage\":{\"deck_output_directory\":\"উপস্থাপনার আউটপুট ফোল্ডার\",\"deck_output_directory_tip\":\"তৈরি হওয়া উপস্থাপনা কোথায় লেখা হয়। এজেন্ট এই ফোল্ডারেই উপস্থাপনা পড়ে ও লেখে।\",\"decks\":\"উপস্থাপনা\",\"decks_tip\":\"আউটপুট ফোল্ডারে ইঞ্জিন যে উপস্থাপনাগুলি বানিয়েছে, সবই এখানে। একটি বেছে নিয়ে তার ফলাফল দেখুন।\",\"engine_install_failed\":\"উপস্থাপনা ইঞ্জিন ইনস্টল করা গেল না।\",\"engine_installing\":\"উপস্থাপনা ইঞ্জিন ইনস্টল হচ্ছে… {{seconds}} সেকেন্ড\",\"engine_not_installed\":\"উপস্থাপনা ইঞ্জিন এখনও ইনস্টল করা হয়নি।\",\"engine_requirements\":\"ইঞ্জিনের যাচাই-করা কপি ডাউনলোড করে — কিছু ইনস্টল করার দরকার নেই। {{tag}}-এ নির্দিষ্ট করা।\",\"icon_packs_failed\":\"আইকন প্যাকগুলো ইনস্টল করা যায়নি।\",\"icon_packs_hint\":\"স্লাইড বানাতে এজেন্টের এগুলো দরকার। ইঞ্জিনের দুটি বিনামূল্যের আইকন সেট ডাউনলোড করে (প্রায় 40 MB)।\",\"icon_packs_installing\":\"আইকন প্যাক ইনস্টল হচ্ছে… {{seconds}} সে\",\"icon_packs_missing\":\"আইকন প্যাকগুলো এখনও ইনস্টল করা হয়নি।\",\"install_engine\":\"ইঞ্জিন ইনস্টল করুন\",\"install_icon_packs\":\"আইকন প্যাক ইনস্টল করুন\",\"loading\":\"লোড হচ্ছে…\",\"mode_spec\":\"নির্দিষ্টকরণ মোড\",\"mode_spec_hint\":\"প্রথমে আলাপ, তারপর সংক্ষিপ্তসার, রূপরেখা আর শিল্প নির্দেশনা — স্লাইড সবার শেষে।\",\"mode_style\":\"শৈলী নির্মাতা\",\"mode_style_hint\":\"এমন একটি শৈলী গড়ুন যা পরের যেকোনও উপস্থাপনায় কাজে লাগবে।\",\"mode_vibe\":\"চটজলদি মোড\",\"mode_vibe_hint\":\"একটি URL বা কিছু লেখা পেস্ট করুন, সঙ্গে সঙ্গেই স্লাইড পান।\",\"no_decks_yet\":\"এখনও কোনও উপস্থাপনা নেই\",\"no_decks_yet_hint\":\"উপরে একটি শুরু করুন, এজেন্ট সেটি এখানে লিখে দেবে।\",\"no_matching_decks\":\"এই খোঁজের সঙ্গে কোনও উপস্থাপনা মেলে না\",\"optional_deps_missing\":\"{{labels}} ইনস্টল করা নেই, তাই স্লাইড থাম্বনেইল আর PDF প্রাকদর্শন পাওয়া যাবে না।\",\"optional_deps_missing_with_hint\":\"{{labels}} ইনস্টল করা নেই, তাই স্লাইড থাম্বনেইল আর PDF প্রাকদর্শন পাওয়া যাবে না। এটি ইনস্টল করুন: {{command}}\",\"reset\":\"আগের মতো করুন\",\"retry_install\":\"ইনস্টল আবার চেষ্টা করুন\",\"save\":\"সংরক্ষণ করুন\",\"saved\":\"সংরক্ষিত হয়েছে।\",\"search_decks\":\"উপস্থাপনা খুঁজুন…\",\"select_a_deck\":\"খুলতে একটি উপস্থাপনা বেছে নিন।\",\"slide_count_one\":\"{{count}}টি স্লাইড\",\"slide_count_other\":\"{{count}}টি স্লাইড\",\"start_a_deck\":\"উপস্থাপনা শুরু করুন\",\"start_a_deck_tip\":\"উপস্থাপনা চ্যাটেই তৈরি হয়। একটি মোড বেছে নিন, অ্যাপ সেটি চালানো এজেন্টের সঙ্গে একটি সেশন খুলে দেবে।\",\"stat_decks\":\"উপস্থাপনা\",\"stat_finished\":\"তৈরি ফাইল\",\"stat_slides\":\"স্লাইড\",\"stat_styles\":\"শৈলী\",\"stat_templates\":\"টেমপ্লেট\",\"subtitle\":\"চ্যাটে একটি উপস্থাপনার বর্ণনা দিন, দেখুন সেটি সত্যিকারের .pptx হয়ে উঠছে\",\"title\":\"PPTX Maker\",\"view_decks\":\"উপস্থাপনা\",\"view_library\":\"লাইব্রেরি\",\"view_settings\":\"সেটিংস\",\"view_styles\":\"শৈলী\",\"view_templates\":\"টেমপ্লেট\"},\"slidePreview\":{\"preview_unavailable\":\"প্রাকদর্শন পাওয়া যাচ্ছে না\"}}}") },
+	bn: { apps: /* @__PURE__ */ JSON.parse("{\"pptxMaker\":{\"boardFrame\":{\"loading\":\"প্রাকদর্শন লোড হচ্ছে…\",\"thumbnail\":\"শৈলীর থাম্বনেইল\"},\"deckViewer\":{\"copy_folder_path\":\"ফোল্ডারের পাথ কপি করুন\",\"deck_not_found\":\"উপস্থাপনা পাওয়া যায়নি\",\"download_pptx\":\".pptx ডাউনলোড করুন\",\"folder_path_copied\":\"ফোল্ডারের পাথ কপি হয়েছে\",\"loading\":\"লোড হচ্ছে…\",\"no_slides_yet\":\"এখনও কোনও স্লাইড নেই\",\"slides_appear_as_the_agent_composes_them\":\"এজেন্ট স্লাইড সাজানোর সঙ্গে সঙ্গে সেগুলি এখানে দেখা যাবে।\",\"tab_art_direction\":\"শিল্প নির্দেশনা\",\"tab_brief\":\"সংক্ষিপ্তসার\",\"tab_outline\":\"রূপরেখা\",\"tab_slides\":\"স্লাইড\",\"unavailable\":\"এই ফলাফলটি পড়া গেল না।\"},\"libraryPanel\":{\"accepts_html\":\".html শৈলী নথি নেয়\",\"accepts_pptx\":\".pptx ফাইল নেয়\",\"built_in\":\"সঙ্গে আসা\",\"cancel\":\"বাতিল করুন\",\"delete\":\"মুছুন\",\"font_specimen\":\"Aa\",\"fonts\":\"হরফ: {{fonts}}\",\"import_style\":\"শৈলী আমদানি করুন\",\"import_template\":\"টেমপ্লেট আমদানি করুন\",\"layouts_one\":\"{{count}}টি বিন্যাস\",\"layouts_other\":\"{{count}}টি বিন্যাস\",\"loading\":\"লোড হচ্ছে…\",\"mine\":\"আপনার\",\"new_name\":\"নতুন নাম\",\"no_styles_yet\":\"এখনও কোনও শৈলী নেই\",\"no_templates_yet\":\"এখনও কোনও টেমপ্লেট নেই\",\"pin_style\":\"এই শৈলীটি পিন করুন\",\"pinned\":\"পিন করা\",\"reference_in_chat\":\"চ্যাটে এভাবে উল্লেখ করুন:\",\"rename\":\"নাম বদলান\",\"save\":\"সংরক্ষণ করুন\",\"select_a_style\":\"প্রাকদর্শনের জন্য একটি শৈলী বেছে নিন।\",\"select_a_template\":\"প্রাকদর্শনের জন্য একটি টেমপ্লেট বেছে নিন।\",\"style_preview\":\"শৈলীর প্রাকদর্শন\",\"styles\":\"শৈলী\",\"styles_tip\":\"শৈলী দৃশ্যগত মেজাজ ঠিক করে — রং, হরফ আর বিন্যাসের অনুভব। স্লাইড সাজানোর সময় এজেন্ট সেটিই মানে।\",\"templates\":\"টেমপ্লেট\",\"templates_tip\":\"টেমপ্লেট হল একটি .pptx স্লাইড মাস্টার। এটি থিমের রং, হরফ আর উপলব্ধ বিন্যাস ঠিক করে।\",\"unpin_style\":\"এই শৈলীটি আনপিন করুন\"},\"manifest\":{\"description\":\"চ্যাটে কেমন উপস্থাপনা চাও বলে দাও, আর সত্যিকারের একটি .pptx ফিরে পাও। একটি এজেন্ট তোমাকে কিছু প্রশ্ন করে, একটি সংক্ষিপ্তসার, একটি রূপরেখা ও একটি শিল্প নির্দেশনা লেখে, তারপর প্রতিটি স্লাইড সাজিয়ে ফাইলটি তৈরি করে — আর আলাপের পাশেই লাইভ প্রিভিউতে প্রতিটি ধাপের ফল তুমি দেখতে পাও। স্লাইডগুলো তৈরি হওয়ার সঙ্গে সঙ্গে অ্যানিমেটেড SVG হিসেবে দেখা যায়, তাই ডাউনলোডের অপেক্ষা না করেই উপস্থাপনাটা গড়ে উঠতে দেখা যায়। বারবার ব্যবহারযোগ্য শৈলী আর .pptx টেমপ্লেট দিয়ে একই লেখা তিনটি আলাদা উপস্থাপনার মতো দেখাতে পারে।\",\"display_name\":\"PPTX Maker\",\"use_case_1\":\"কোনো idea, URL বা source text-কে live slide preview ও পুনর্ব্যবহারযোগ্য visual style-সহ সত্যিকারের presentation-এ বদলান।\",\"configuration_1\":\"প্রথম ব্যবহারে pinned engine install করুন, আরও preview-এর জন্য চাইলে LibreOffice install করুন, output directory বেছে নিন এবং পুনর্ব্যবহারের জন্য HTML style বা PPTX template import করুন।\",\"highlight_1\":\"চ্যাট করেই একটি তৈরি .pptx পর্যন্ত পৌঁছাও — নির্দিষ্টকরণ মোড যত্ন করে পরিকল্পনা করে, চটজলদি মোড কোনো URL বা পেস্ট করা লেখা সোজা স্লাইডে বদলে দেয়\",\"highlight_2\":\"প্রতিটি ধাপের ফলের লাইভ প্রিভিউ: সংক্ষিপ্তসার, রূপরেখা, শিল্প নির্দেশনা, তারপর সাজানোর সময়েই অ্যানিমেটেড SVG হিসেবে স্লাইড\",\"highlight_3\":\"শৈলী চেহারার মেজাজ ঠিক করে আর .pptx টেমপ্লেট গড়ন ঠিক করে, তাই লেখা নতুন করে না লিখেই একটি উপস্থাপনার সাজ বদলে ফেলা যায়\",\"highlight_4\":\"নিজের HTML শৈলী বা আগে থেকে থাকা কোনো .pptx টেমপ্লেট আমদানি করো, আর এজেন্ট তার রং, ফন্ট ও লেআউট মেনে চলবে\",\"highlight_5\":\"ড্যাশবোর্ড ছেড়ে না গিয়েই তৈরি ফাইলটি ডাউনলোড করো বা তার ফোল্ডারের পাথ কপি করো\",\"highlight_6\":\"প্রকাশ্য spec-driven-presentation-maker ইঞ্জিনটিকে মুড়ে রাখে, sha256-পিন করা ভার্সনে নামানো হয়; হাতে কিছু ইনস্টল করার নেই\",\"page_label\":\"PPTX Maker\"},\"pptxMakerPage\":{\"deck_output_directory\":\"উপস্থাপনার আউটপুট ফোল্ডার\",\"deck_output_directory_tip\":\"তৈরি হওয়া উপস্থাপনা কোথায় লেখা হয়। এজেন্ট এই ফোল্ডারেই উপস্থাপনা পড়ে ও লেখে।\",\"decks\":\"উপস্থাপনা\",\"decks_tip\":\"আউটপুট ফোল্ডারে ইঞ্জিন যে উপস্থাপনাগুলি বানিয়েছে, সবই এখানে। একটি বেছে নিয়ে তার ফলাফল দেখুন।\",\"loading\":\"লোড হচ্ছে…\",\"mode_spec\":\"নির্দিষ্টকরণ মোড\",\"mode_spec_hint\":\"প্রথমে আলাপ, তারপর সংক্ষিপ্তসার, রূপরেখা আর শিল্প নির্দেশনা — স্লাইড সবার শেষে।\",\"mode_style\":\"শৈলী নির্মাতা\",\"mode_style_hint\":\"এমন একটি শৈলী গড়ুন যা পরের যেকোনও উপস্থাপনায় কাজে লাগবে।\",\"mode_vibe\":\"চটজলদি মোড\",\"mode_vibe_hint\":\"একটি URL বা কিছু লেখা পেস্ট করুন, সঙ্গে সঙ্গেই স্লাইড পান।\",\"no_decks_yet\":\"এখনও কোনও উপস্থাপনা নেই\",\"no_decks_yet_hint\":\"উপরে একটি শুরু করুন, এজেন্ট সেটি এখানে লিখে দেবে।\",\"no_matching_decks\":\"এই খোঁজের সঙ্গে কোনও উপস্থাপনা মেলে না\",\"reset\":\"আগের মতো করুন\",\"save\":\"সংরক্ষণ করুন\",\"saved\":\"সংরক্ষিত হয়েছে।\",\"search_decks\":\"উপস্থাপনা খুঁজুন…\",\"select_a_deck\":\"খুলতে একটি উপস্থাপনা বেছে নিন।\",\"slide_count_one\":\"{{count}}টি স্লাইড\",\"slide_count_other\":\"{{count}}টি স্লাইড\",\"start_a_deck\":\"উপস্থাপনা শুরু করুন\",\"start_a_deck_tip\":\"উপস্থাপনা চ্যাটেই তৈরি হয়। একটি মোড বেছে নিন, অ্যাপ সেটি চালানো এজেন্টের সঙ্গে একটি সেশন খুলে দেবে।\",\"stat_decks\":\"উপস্থাপনা\",\"stat_finished\":\"তৈরি ফাইল\",\"stat_slides\":\"স্লাইড\",\"stat_styles\":\"শৈলী\",\"stat_templates\":\"টেমপ্লেট\",\"subtitle\":\"চ্যাটে একটি উপস্থাপনার বর্ণনা দিন, দেখুন সেটি সত্যিকারের .pptx হয়ে উঠছে\",\"title\":\"PPTX Maker\",\"view_decks\":\"উপস্থাপনা\",\"view_library\":\"লাইব্রেরি\",\"view_settings\":\"সেটিংস\",\"view_styles\":\"শৈলী\",\"view_templates\":\"টেমপ্লেট\",\"soffice_path\":\"LibreOffice পাথ\",\"soffice_path_tip\":\"শুধু তখনই দরকার, যখন PPTX Maker নিজে LibreOffice খুঁজে পায় না: এর soffice প্রোগ্রামের সম্পূর্ণ পাথ, যেমন D:\\\\LibreOffice\\\\program\\\\soffice.exe। সংরক্ষণের পর সেটআপ কার্ডে \\\"আবার যাচাই করুন\\\" বেছে নিন।\",\"soffice_path_placeholder\":\"নিজে থেকে খুঁজে পাওয়া যায়\",\"soffice_path_saved\":\"সংরক্ষিত হয়েছে। এটি ব্যবহার করতে সেটআপ কার্ডে \\\"আবার যাচাই করুন\\\" বেছে নিন।\"},\"setupCard\":{\"title\":\"PPTX Maker সেট আপ করুন\",\"intro\":\"এক ক্লিকে PPTX Maker-এর যা যা দরকার সব ইনস্টল হয়: উপস্থাপনা ইঞ্জিনের যাচাই-করা কপি ({{tag}}), তার থাম্বনেইল টুল আর দুটি আইকন সেট। হাতে কিছু ইনস্টল করার দরকার নেই।\",\"optional_title\":\"স্লাইড প্রাকদর্শনের জন্য LibreOffice দরকার\",\"optional_intro\":\"PPTX Maker প্রস্তুত। LibreOffice ঐচ্ছিক: এটি স্লাইডের প্রাকদর্শন আঁকে, আর এটি ছাড়াও প্রতিটি .pptx তৈরি হয়।\",\"action_start\":\"PPTX Maker সেট আপ করুন\",\"action_retry\":\"আবার চেষ্টা করুন\",\"action_recheck\":\"আবার যাচাই করুন\",\"action_running\":\"সেট আপ হচ্ছে…\",\"step_preflight\":\"এই কম্পিউটার যাচাই করুন\",\"step_engine\":\"উপস্থাপনা ইঞ্জিন ইনস্টল করুন\",\"step_verify\":\"একটি নমুনা ডেক দিয়ে ইঞ্জিন পরীক্ষা করুন\",\"step_pdftoppm\":\"স্লাইডের থাম্বনেইল প্রস্তুত করুন\",\"step_icons\":\"আইকন সেট ইনস্টল করুন\",\"step_soffice\":\"LibreOffice খুঁজুন (ঐচ্ছিক)\",\"status_pending\":\"অপেক্ষায়\",\"status_running\":\"চলছে… {{seconds}} সেকেন্ড\",\"status_done\":\"সম্পন্ন\",\"status_error\":\"ব্যর্থ\",\"status_missing\":\"পাওয়া যায়নি\",\"found_at\":\"{{path}}-এ পাওয়া গেছে\",\"copy\":\"কপি করুন\",\"copied\":\"কপি হয়েছে\",\"command_label\":\"ইনস্টল কমান্ড\",\"hint_update_kirocrew\":\"এই Kiro Crew এই ধাপের জন্য খুব পুরোনো। Kiro Crew আপডেট করুন, তারপর \\\"আবার চেষ্টা করুন\\\" বেছে নিন।\",\"hint_sandbox\":\"PPTX Maker ইঞ্জিনটি শুধু Kiro Crew-এর স্যান্ডবক্সের ভেতরে চালায়, আর এখানে স্যান্ডবক্স চালু হতে পারেনি। ওপরে দেখানো কারণটি ঠিক করুন, তারপর \\\"আবার চেষ্টা করুন\\\" বেছে নিন।\",\"hint_disk\":\"ওই ডিস্কে অন্তত {{need}} খালি করুন, তারপর \\\"আবার চেষ্টা করুন\\\" বেছে নিন।\",\"hint_network\":\"এই কম্পিউটার codeload.github.com, pypi.org, d1.awsstatic.com আর registry.npmjs.org-এ পৌঁছাতে পারে কি না দেখুন, তারপর \\\"আবার চেষ্টা করুন\\\" বেছে নিন।\",\"hint_uv_missing\":\"Kiro Crew-এর ইনস্টলে তার uv টুল নেই। Kiro Crew আবার ইনস্টল করুন, তারপর \\\"আবার চেষ্টা করুন\\\" বেছে নিন।\",\"hint_retry\":\"\\\"আবার চেষ্টা করুন\\\" বেছে নিন। আবার ব্যর্থ হলে ওপরের বার্তায় কারণ লেখা থাকে।\",\"hint_rebuild\":\"\\\"আবার চেষ্টা করুন\\\" বেছে নিন: PPTX Maker ইঞ্জিনের পরিবেশ নতুন করে তৈরি করে আবার পরীক্ষা করে।\",\"hint_in_use\":\"অন্য একটি প্রোগ্রাম এই ফাইলগুলো খুলে রেখেছে (ছবি দেখার প্রোগ্রাম, ভাইরাস স্ক্যান, বা এখনও চলা কোনো ডেক চ্যাট)। সেটি বন্ধ করুন, তারপর \\\"আবার চেষ্টা করুন\\\" বেছে নিন।\",\"hint_soffice_broken\":\"LibreOffice আবার ইনস্টল করুন, অথবা সেটিংসে কাজ করে এমন একটি কপির পাথ দিন, তারপর \\\"আবার যাচাই করুন\\\" বেছে নিন।\",\"hint_soffice_command\":\"এই কমান্ড দিয়ে এটি ইনস্টল করুন, তারপর \\\"আবার যাচাই করুন\\\" বেছে নিন:\",\"hint_soffice_admin\":\"এটি ইনস্টল করতে এই কম্পিউটারের একজন প্রশাসক দরকার। তাঁকে এই কমান্ডটি চালাতে বলুন, তারপর \\\"আবার যাচাই করুন\\\" বেছে নিন। LibreOffice অন্য কোথাও আগে থেকে ইনস্টল থাকলে সেটিংসে তার পাথ দিন।\",\"hint_soffice_download\":\"{{url}} থেকে LibreOffice ডাউনলোড করে ইনস্টল করুন, তারপর \\\"আবার যাচাই করুন\\\" বেছে নিন। PPTX Maker যেখানে খোঁজে না এমন জায়গায় ইনস্টল থাকলে সেটিংসে তার পাথ দিন।\"},\"slidePreview\":{\"preview_unavailable\":\"প্রাকদর্শন পাওয়া যাচ্ছে না\"}}}") },
 	de: { apps: { "pptxMaker": {
 		"boardFrame": {
 			"loading": "Vorschau wird geladen…",
@@ -238,16 +246,6 @@ var CATALOGS = {
 			"deck_output_directory_tip": "Wohin fertige Präsentationen geschrieben werden. Der Agent liest und schreibt Präsentationen in diesem Ordner.",
 			"decks": "Präsentationen",
 			"decks_tip": "Jede Präsentation, die die Engine im Ausgabeordner erzeugt hat. Wähle eine, um ihre Ergebnisse zu verfolgen.",
-			"engine_install_failed": "Die Präsentations-Engine konnte nicht installiert werden.",
-			"engine_installing": "Präsentations-Engine wird installiert… {{seconds}}s",
-			"engine_not_installed": "Die Präsentations-Engine ist noch nicht installiert.",
-			"engine_requirements": "Lädt eine geprüfte Kopie der Engine herunter — nichts zu installieren. Festgelegt auf {{tag}}.",
-			"icon_packs_failed": "Die Icon-Pakete konnten nicht installiert werden.",
-			"icon_packs_hint": "Der Agent braucht sie, um Folien zu gestalten. Lädt die zwei freien Icon-Sets der Engine herunter (etwa 40 MB).",
-			"icon_packs_installing": "Icon-Pakete werden installiert… {{seconds}} s",
-			"icon_packs_missing": "Die Icon-Pakete sind noch nicht installiert.",
-			"install_engine": "Engine installieren",
-			"install_icon_packs": "Icon-Pakete installieren",
 			"loading": "Wird geladen…",
 			"mode_spec": "Spec-Modus",
 			"mode_spec_hint": "Erst ein Gespräch, dann Briefing, Gliederung und Art-Direction, bevor eine Folie entsteht.",
@@ -258,10 +256,7 @@ var CATALOGS = {
 			"no_decks_yet": "Noch keine Präsentationen",
 			"no_decks_yet_hint": "Starte oben eine und der Agent schreibt sie hierher.",
 			"no_matching_decks": "Keine Präsentation passt zu dieser Suche",
-			"optional_deps_missing": "{{labels}} ist nicht installiert, daher sind Folien-Miniaturansichten und die PDF-Vorschau nicht verfügbar.",
-			"optional_deps_missing_with_hint": "{{labels}} ist nicht installiert, daher sind Folien-Miniaturansichten und die PDF-Vorschau nicht verfügbar. Installieren Sie es mit: {{command}}",
 			"reset": "Zurücksetzen",
-			"retry_install": "Installation erneut versuchen",
 			"save": "Speichern",
 			"saved": "Gespeichert.",
 			"search_decks": "Präsentationen suchen…",
@@ -281,7 +276,48 @@ var CATALOGS = {
 			"view_library": "Bibliothek",
 			"view_settings": "Einstellungen",
 			"view_styles": "Stile",
-			"view_templates": "Vorlagen"
+			"view_templates": "Vorlagen",
+			"soffice_path": "LibreOffice-Pfad",
+			"soffice_path_tip": "Nur nötig, wenn PPTX Maker LibreOffice nicht selbst findet: der vollständige Pfad zu seinem Programm soffice, etwa D:\\LibreOffice\\program\\soffice.exe. Wählen Sie nach dem Speichern auf der Einrichtungskarte „Erneut prüfen“.",
+			"soffice_path_placeholder": "Wird automatisch gefunden",
+			"soffice_path_saved": "Gespeichert. Wählen Sie auf der Einrichtungskarte „Erneut prüfen“, um ihn zu verwenden."
+		},
+		"setupCard": {
+			"title": "PPTX Maker einrichten",
+			"intro": "Ein Klick installiert alles, was PPTX Maker braucht: eine geprüfte Kopie der Präsentations-Engine ({{tag}}), ihr Miniaturansichts-Werkzeug und ihre zwei Icon-Sets. Nichts von Hand zu installieren.",
+			"optional_title": "Folienvorschauen brauchen LibreOffice",
+			"optional_intro": "PPTX Maker ist bereit. LibreOffice ist optional: Es zeichnet die Folienvorschauen, und jede .pptx entsteht auch ohne.",
+			"action_start": "PPTX Maker einrichten",
+			"action_retry": "Erneut versuchen",
+			"action_recheck": "Erneut prüfen",
+			"action_running": "Wird eingerichtet…",
+			"step_preflight": "Diesen Computer prüfen",
+			"step_engine": "Präsentations-Engine installieren",
+			"step_verify": "Engine mit einer Beispielpräsentation testen",
+			"step_pdftoppm": "Folien-Miniaturansichten einrichten",
+			"step_icons": "Icon-Sets installieren",
+			"step_soffice": "LibreOffice suchen (optional)",
+			"status_pending": "Wartet",
+			"status_running": "Läuft… {{seconds}} s",
+			"status_done": "Fertig",
+			"status_error": "Fehlgeschlagen",
+			"status_missing": "Nicht gefunden",
+			"found_at": "Gefunden unter {{path}}",
+			"copy": "Kopieren",
+			"copied": "Kopiert",
+			"command_label": "Installationsbefehl",
+			"hint_update_kirocrew": "Dieses Kiro Crew ist für diesen Schritt zu alt. Aktualisieren Sie Kiro Crew und wählen Sie dann „Erneut versuchen“.",
+			"hint_sandbox": "PPTX Maker führt die Engine nur in der Sandbox von Kiro Crew aus, und die Sandbox ließ sich hier nicht starten. Beheben Sie die oben genannte Ursache und wählen Sie dann „Erneut versuchen“.",
+			"hint_disk": "Geben Sie auf diesem Laufwerk mindestens {{need}} frei und wählen Sie dann „Erneut versuchen“.",
+			"hint_network": "Prüfen Sie, ob dieser Computer codeload.github.com, pypi.org, d1.awsstatic.com und registry.npmjs.org erreicht, und wählen Sie dann „Erneut versuchen“.",
+			"hint_uv_missing": "Der Kiro-Crew-Installation fehlt ihr Werkzeug uv. Installieren Sie Kiro Crew neu und wählen Sie dann „Erneut versuchen“.",
+			"hint_retry": "Wählen Sie „Erneut versuchen“. Schlägt es wieder fehl, steht der Grund in der Meldung oben.",
+			"hint_rebuild": "Wählen Sie „Erneut versuchen“: PPTX Maker baut die Umgebung der Engine neu auf und testet sie erneut.",
+			"hint_in_use": "Ein anderes Programm hat diese Dateien geöffnet (eine Bildanzeige, ein Virenscan oder ein noch laufender Präsentations-Chat). Schließen Sie es und wählen Sie dann „Erneut versuchen“.",
+			"hint_soffice_broken": "Installieren Sie LibreOffice neu oder geben Sie in den Einstellungen den Pfad einer funktionierenden Kopie an und wählen Sie dann „Erneut prüfen“.",
+			"hint_soffice_command": "Installieren Sie es mit diesem Befehl und wählen Sie dann „Erneut prüfen“:",
+			"hint_soffice_admin": "Für die Installation braucht es eine Administratorin oder einen Administrator dieses Computers. Bitten Sie darum, diesen Befehl auszuführen, und wählen Sie dann „Erneut prüfen“. Ist LibreOffice schon an anderer Stelle installiert, geben Sie den Pfad in den Einstellungen an.",
+			"hint_soffice_download": "Laden Sie LibreOffice von {{url}} herunter, installieren Sie es und wählen Sie dann „Erneut prüfen“. Liegt es an einem Ort, an dem PPTX Maker nicht sucht, geben Sie den Pfad in den Einstellungen an."
 		},
 		"slidePreview": { "preview_unavailable": "Keine Vorschau verfügbar" }
 	} } },
@@ -353,16 +389,6 @@ var CATALOGS = {
 			"deck_output_directory_tip": "Where finished decks are written. The agent reads and writes decks under this folder.",
 			"decks": "Decks",
 			"decks_tip": "Every deck the engine has produced under the output directory. Pick one to watch its deliverables.",
-			"engine_install_failed": "The presentation engine could not be installed.",
-			"engine_installing": "Installing the presentation engine… {{seconds}}s",
-			"engine_not_installed": "The presentation engine is not installed yet.",
-			"engine_requirements": "Downloads a verified copy of the engine — nothing to install. Pinned to {{tag}}.",
-			"icon_packs_failed": "The icon packs could not be installed.",
-			"icon_packs_hint": "The agent needs them to compose slides. Downloads the engine's two free icon sets (about 40 MB).",
-			"icon_packs_installing": "Installing the icon packs… {{seconds}}s",
-			"icon_packs_missing": "The icon packs are not installed yet.",
-			"install_engine": "Install engine",
-			"install_icon_packs": "Install icon packs",
 			"loading": "Loading…",
 			"mode_spec": "Spec mode",
 			"mode_spec_hint": "An interview first, then a brief, an outline, and an art direction before any slide.",
@@ -373,10 +399,7 @@ var CATALOGS = {
 			"no_decks_yet": "No decks yet",
 			"no_decks_yet_hint": "Start one above and the agent will write it here.",
 			"no_matching_decks": "No deck matches that search",
-			"optional_deps_missing": "{{labels}} is not installed, so slide thumbnails and PDF preview are unavailable.",
-			"optional_deps_missing_with_hint": "{{labels}} is not installed, so slide thumbnails and PDF preview are unavailable. Install it with: {{command}}",
 			"reset": "Reset",
-			"retry_install": "Try the install again",
 			"save": "Save",
 			"saved": "Saved.",
 			"search_decks": "Search decks…",
@@ -396,7 +419,48 @@ var CATALOGS = {
 			"view_library": "Library",
 			"view_settings": "Settings",
 			"view_styles": "Styles",
-			"view_templates": "Templates"
+			"view_templates": "Templates",
+			"soffice_path": "LibreOffice path",
+			"soffice_path_tip": "Only needed when PPTX Maker cannot find LibreOffice by itself: the full path to its soffice program, such as D:\\LibreOffice\\program\\soffice.exe. Choose Re-check on the setup card after saving it.",
+			"soffice_path_placeholder": "Found automatically",
+			"soffice_path_saved": "Saved. Choose Re-check on the setup card to use it."
+		},
+		"setupCard": {
+			"title": "Set up PPTX Maker",
+			"intro": "One click installs everything PPTX Maker needs: a verified copy of the presentation engine ({{tag}}), its thumbnail tool and its two icon packs. Nothing to install by hand.",
+			"optional_title": "Slide previews need LibreOffice",
+			"optional_intro": "PPTX Maker is ready. LibreOffice is optional: it draws the slide previews, and every .pptx is built without it.",
+			"action_start": "Set up PPTX Maker",
+			"action_retry": "Retry",
+			"action_recheck": "Re-check",
+			"action_running": "Setting up…",
+			"step_preflight": "Check this computer",
+			"step_engine": "Install the presentation engine",
+			"step_verify": "Test the engine with a sample deck",
+			"step_pdftoppm": "Set up slide thumbnails",
+			"step_icons": "Install the icon packs",
+			"step_soffice": "Find LibreOffice (optional)",
+			"status_pending": "Waiting",
+			"status_running": "Working… {{seconds}}s",
+			"status_done": "Done",
+			"status_error": "Failed",
+			"status_missing": "Not found",
+			"found_at": "Found at {{path}}",
+			"copy": "Copy",
+			"copied": "Copied",
+			"command_label": "Install command",
+			"hint_update_kirocrew": "This Kiro Crew is too old for this step. Update Kiro Crew, then choose Retry.",
+			"hint_sandbox": "PPTX Maker runs the engine only inside Kiro Crew's sandbox, and the sandbox could not start here. Fix the cause shown above, then choose Retry.",
+			"hint_disk": "Free up at least {{need}} on that disk, then choose Retry.",
+			"hint_network": "Check that this computer can reach codeload.github.com, pypi.org, d1.awsstatic.com and registry.npmjs.org, then choose Retry.",
+			"hint_uv_missing": "Kiro Crew's install is missing its uv tool. Reinstall Kiro Crew, then choose Retry.",
+			"hint_retry": "Choose Retry. If it fails again, the message above says why.",
+			"hint_rebuild": "Choose Retry: PPTX Maker rebuilds the engine's environment and tests it again.",
+			"hint_in_use": "Another program has these files open (an image viewer, a virus scan, or a deck chat that is still running). Close it, then choose Retry.",
+			"hint_soffice_broken": "Reinstall LibreOffice, or set the path of a working copy in Settings, then choose Re-check.",
+			"hint_soffice_command": "Install it with this command, then choose Re-check:",
+			"hint_soffice_admin": "Installing it needs an administrator of this computer. Ask one to run this command, then choose Re-check. If LibreOffice is already installed somewhere else, set its path in Settings.",
+			"hint_soffice_download": "Download LibreOffice from {{url}} and install it, then choose Re-check. If it is installed somewhere PPTX Maker does not look, set its path in Settings."
 		},
 		"slidePreview": { "preview_unavailable": "Preview unavailable" }
 	} } },
@@ -469,16 +533,6 @@ var CATALOGS = {
 			"deck_output_directory_tip": "Donde se escriben las presentaciones terminadas. El agente lee y escribe presentaciones dentro de esta carpeta.",
 			"decks": "Presentaciones",
 			"decks_tip": "Todas las presentaciones que el motor ha producido en la carpeta de salida. Elige una para seguir sus resultados.",
-			"engine_install_failed": "No se pudo instalar el motor de presentaciones.",
-			"engine_installing": "Instalando el motor de presentaciones… {{seconds}}s",
-			"engine_not_installed": "El motor de presentaciones todavía no está instalado.",
-			"engine_requirements": "Descarga una copia verificada del motor: no hay nada que instalar. Fijado en {{tag}}.",
-			"icon_packs_failed": "No se pudieron instalar los paquetes de iconos.",
-			"icon_packs_hint": "El agente los necesita para componer las diapositivas. Descarga los dos conjuntos de iconos gratuitos del motor (unos 40 MB).",
-			"icon_packs_installing": "Instalando los paquetes de iconos… {{seconds}} s",
-			"icon_packs_missing": "Los paquetes de iconos aún no están instalados.",
-			"install_engine": "Instalar el motor",
-			"install_icon_packs": "Instalar paquetes de iconos",
 			"loading": "Cargando…",
 			"mode_spec": "Modo especificación",
 			"mode_spec_hint": "Primero una entrevista, luego un briefing, un esquema y una dirección de arte antes de cualquier diapositiva.",
@@ -489,10 +543,7 @@ var CATALOGS = {
 			"no_decks_yet": "Aún no hay presentaciones",
 			"no_decks_yet_hint": "Empieza una arriba y el agente la escribirá aquí.",
 			"no_matching_decks": "Ninguna presentación coincide con esa búsqueda",
-			"optional_deps_missing": "{{labels}} no está instalado, así que las miniaturas de diapositiva y la vista previa en PDF no están disponibles.",
-			"optional_deps_missing_with_hint": "{{labels}} no está instalado, así que las miniaturas de diapositiva y la vista previa en PDF no están disponibles. Instálalo con: {{command}}",
 			"reset": "Restablecer",
-			"retry_install": "Reintentar la instalación",
 			"save": "Guardar",
 			"saved": "Guardado.",
 			"search_decks": "Buscar presentaciones…",
@@ -513,7 +564,48 @@ var CATALOGS = {
 			"view_library": "Biblioteca",
 			"view_settings": "Ajustes",
 			"view_styles": "Estilos",
-			"view_templates": "Plantillas"
+			"view_templates": "Plantillas",
+			"soffice_path": "Ruta de LibreOffice",
+			"soffice_path_tip": "Solo hace falta si PPTX Maker no encuentra LibreOffice por sí mismo: la ruta completa de su programa soffice, por ejemplo D:\\LibreOffice\\program\\soffice.exe. Después de guardarla, elige Volver a comprobar en la tarjeta de configuración.",
+			"soffice_path_placeholder": "Se encuentra automáticamente",
+			"soffice_path_saved": "Guardado. Elige Volver a comprobar en la tarjeta de configuración para usarla."
+		},
+		"setupCard": {
+			"title": "Configurar PPTX Maker",
+			"intro": "Un clic instala todo lo que PPTX Maker necesita: una copia verificada del motor de presentaciones ({{tag}}), su herramienta de miniaturas y sus dos conjuntos de iconos. Nada que instalar a mano.",
+			"optional_title": "Las vistas previas de diapositiva necesitan LibreOffice",
+			"optional_intro": "PPTX Maker está listo. LibreOffice es opcional: dibuja las vistas previas de las diapositivas, y cada .pptx se genera sin él.",
+			"action_start": "Configurar PPTX Maker",
+			"action_retry": "Reintentar",
+			"action_recheck": "Volver a comprobar",
+			"action_running": "Configurando…",
+			"step_preflight": "Comprobar este equipo",
+			"step_engine": "Instalar el motor de presentaciones",
+			"step_verify": "Probar el motor con una presentación de ejemplo",
+			"step_pdftoppm": "Preparar las miniaturas de diapositiva",
+			"step_icons": "Instalar los conjuntos de iconos",
+			"step_soffice": "Buscar LibreOffice (opcional)",
+			"status_pending": "En espera",
+			"status_running": "En curso… {{seconds}} s",
+			"status_done": "Hecho",
+			"status_error": "Falló",
+			"status_missing": "No encontrado",
+			"found_at": "Encontrado en {{path}}",
+			"copy": "Copiar",
+			"copied": "Copiado",
+			"command_label": "Comando de instalación",
+			"hint_update_kirocrew": "Este Kiro Crew es demasiado antiguo para este paso. Actualiza Kiro Crew y luego elige Reintentar.",
+			"hint_sandbox": "PPTX Maker solo ejecuta el motor dentro del entorno aislado de Kiro Crew, y ese entorno no pudo iniciarse aquí. Corrige la causa indicada arriba y luego elige Reintentar.",
+			"hint_disk": "Libera al menos {{need}} en ese disco y luego elige Reintentar.",
+			"hint_network": "Comprueba que este equipo puede acceder a codeload.github.com, pypi.org, d1.awsstatic.com y registry.npmjs.org, y luego elige Reintentar.",
+			"hint_uv_missing": "A la instalación de Kiro Crew le falta su herramienta uv. Reinstala Kiro Crew y luego elige Reintentar.",
+			"hint_retry": "Elige Reintentar. Si vuelve a fallar, el mensaje de arriba explica por qué.",
+			"hint_rebuild": "Elige Reintentar: PPTX Maker reconstruye el entorno del motor y lo vuelve a probar.",
+			"hint_in_use": "Otro programa tiene estos archivos abiertos (un visor de imágenes, un análisis antivirus o un chat de presentación que sigue en marcha). Ciérralo y luego elige Reintentar.",
+			"hint_soffice_broken": "Reinstala LibreOffice, o indica en Ajustes la ruta de una copia que funcione, y luego elige Volver a comprobar.",
+			"hint_soffice_command": "Instálalo con este comando y luego elige Volver a comprobar:",
+			"hint_soffice_admin": "Para instalarlo hace falta un administrador de este equipo. Pídele que ejecute este comando y luego elige Volver a comprobar. Si LibreOffice ya está instalado en otro lugar, indica su ruta en Ajustes.",
+			"hint_soffice_download": "Descarga LibreOffice desde {{url}} e instálalo, y luego elige Volver a comprobar. Si está instalado en un lugar donde PPTX Maker no busca, indica su ruta en Ajustes."
 		},
 		"slidePreview": { "preview_unavailable": "Vista previa no disponible" }
 	} } },
@@ -586,16 +678,6 @@ var CATALOGS = {
 			"deck_output_directory_tip": "Où sont écrites les présentations terminées. L’agent lit et écrit les présentations dans ce dossier.",
 			"decks": "Présentations",
 			"decks_tip": "Toutes les présentations que le moteur a produites dans le dossier de sortie. Choisissez-en une pour suivre ses livrables.",
-			"engine_install_failed": "Le moteur de présentation n’a pas pu être installé.",
-			"engine_installing": "Installation du moteur de présentation… {{seconds}} s",
-			"engine_not_installed": "Le moteur de présentation n’est pas encore installé.",
-			"engine_requirements": "Télécharge une copie vérifiée du moteur — rien à installer. Figé sur {{tag}}.",
-			"icon_packs_failed": "Les packs d’icônes n’ont pas pu être installés.",
-			"icon_packs_hint": "L’agent en a besoin pour composer les diapositives. Télécharge les deux jeux d’icônes gratuits du moteur (environ 40 Mo).",
-			"icon_packs_installing": "Installation des packs d’icônes… {{seconds}} s",
-			"icon_packs_missing": "Les packs d’icônes ne sont pas encore installés.",
-			"install_engine": "Installer le moteur",
-			"install_icon_packs": "Installer les packs d’icônes",
 			"loading": "Chargement…",
 			"mode_spec": "Mode spécification",
 			"mode_spec_hint": "D’abord un entretien, puis un brief, un plan et une direction artistique avant la moindre diapositive.",
@@ -606,10 +688,7 @@ var CATALOGS = {
 			"no_decks_yet": "Aucune présentation pour l’instant",
 			"no_decks_yet_hint": "Lancez-en une ci-dessus et l’agent l’écrira ici.",
 			"no_matching_decks": "Aucune présentation ne correspond à cette recherche",
-			"optional_deps_missing": "{{labels}} n’est pas installé : les vignettes de diapositive et l’aperçu PDF sont donc indisponibles.",
-			"optional_deps_missing_with_hint": "{{labels}} n’est pas installé : les vignettes de diapositive et l’aperçu PDF sont donc indisponibles. Installez-le avec : {{command}}",
 			"reset": "Réinitialiser",
-			"retry_install": "Réessayer l’installation",
 			"save": "Enregistrer",
 			"saved": "Enregistré.",
 			"search_decks": "Rechercher des présentations…",
@@ -630,11 +709,52 @@ var CATALOGS = {
 			"view_library": "Bibliothèque",
 			"view_settings": "Réglages",
 			"view_styles": "Styles",
-			"view_templates": "Modèles"
+			"view_templates": "Modèles",
+			"soffice_path": "Chemin de LibreOffice",
+			"soffice_path_tip": "Utile seulement si PPTX Maker ne trouve pas LibreOffice tout seul : le chemin complet de son programme soffice, par exemple D:\\LibreOffice\\program\\soffice.exe. Après l’enregistrement, choisissez Vérifier à nouveau sur la carte de configuration.",
+			"soffice_path_placeholder": "Trouvé automatiquement",
+			"soffice_path_saved": "Enregistré. Choisissez Vérifier à nouveau sur la carte de configuration pour l’utiliser."
+		},
+		"setupCard": {
+			"title": "Configurer PPTX Maker",
+			"intro": "Un clic installe tout ce dont PPTX Maker a besoin : une copie vérifiée du moteur de présentation ({{tag}}), son outil de vignettes et ses deux jeux d’icônes. Rien à installer à la main.",
+			"optional_title": "Les aperçus de diapositive ont besoin de LibreOffice",
+			"optional_intro": "PPTX Maker est prêt. LibreOffice est facultatif : il dessine les aperçus des diapositives, et chaque .pptx est produit sans lui.",
+			"action_start": "Configurer PPTX Maker",
+			"action_retry": "Réessayer",
+			"action_recheck": "Vérifier à nouveau",
+			"action_running": "Configuration en cours…",
+			"step_preflight": "Vérifier cet ordinateur",
+			"step_engine": "Installer le moteur de présentation",
+			"step_verify": "Tester le moteur avec une présentation d’exemple",
+			"step_pdftoppm": "Préparer les vignettes de diapositive",
+			"step_icons": "Installer les jeux d’icônes",
+			"step_soffice": "Trouver LibreOffice (facultatif)",
+			"status_pending": "En attente",
+			"status_running": "En cours… {{seconds}} s",
+			"status_done": "Terminé",
+			"status_error": "Échec",
+			"status_missing": "Introuvable",
+			"found_at": "Trouvé ici : {{path}}",
+			"copy": "Copier",
+			"copied": "Copié",
+			"command_label": "Commande d’installation",
+			"hint_update_kirocrew": "Ce Kiro Crew est trop ancien pour cette étape. Mettez Kiro Crew à jour, puis choisissez Réessayer.",
+			"hint_sandbox": "PPTX Maker n’exécute le moteur que dans le bac à sable de Kiro Crew, et ce bac à sable n’a pas pu démarrer ici. Corrigez la cause indiquée ci-dessus, puis choisissez Réessayer.",
+			"hint_disk": "Libérez au moins {{need}} sur ce disque, puis choisissez Réessayer.",
+			"hint_network": "Vérifiez que cet ordinateur peut joindre codeload.github.com, pypi.org, d1.awsstatic.com et registry.npmjs.org, puis choisissez Réessayer.",
+			"hint_uv_missing": "Il manque l’outil uv à l’installation de Kiro Crew. Réinstallez Kiro Crew, puis choisissez Réessayer.",
+			"hint_retry": "Choisissez Réessayer. Si l’échec se reproduit, le message ci-dessus en donne la raison.",
+			"hint_rebuild": "Choisissez Réessayer : PPTX Maker reconstruit l’environnement du moteur et le teste à nouveau.",
+			"hint_in_use": "Un autre programme a ces fichiers ouverts (une visionneuse d’images, une analyse antivirus ou une discussion de présentation encore en cours). Fermez-le, puis choisissez Réessayer.",
+			"hint_soffice_broken": "Réinstallez LibreOffice, ou indiquez dans les Réglages le chemin d’une copie qui fonctionne, puis choisissez Vérifier à nouveau.",
+			"hint_soffice_command": "Installez-le avec cette commande, puis choisissez Vérifier à nouveau :",
+			"hint_soffice_admin": "Son installation demande un administrateur de cet ordinateur. Demandez-lui d’exécuter cette commande, puis choisissez Vérifier à nouveau. Si LibreOffice est déjà installé ailleurs, indiquez son chemin dans les Réglages.",
+			"hint_soffice_download": "Téléchargez LibreOffice depuis {{url}} et installez-le, puis choisissez Vérifier à nouveau. S’il est installé à un endroit où PPTX Maker ne cherche pas, indiquez son chemin dans les Réglages."
 		},
 		"slidePreview": { "preview_unavailable": "Aperçu indisponible" }
 	} } },
-	hi: { apps: /* @__PURE__ */ JSON.parse("{\"pptxMaker\":{\"boardFrame\":{\"loading\":\"पूर्वावलोकन लोड हो रहा है…\",\"thumbnail\":\"शैली का थंबनेल\"},\"deckViewer\":{\"copy_folder_path\":\"फ़ोल्डर का पाथ कॉपी करें\",\"deck_not_found\":\"प्रस्तुति नहीं मिली\",\"download_pptx\":\".pptx डाउनलोड करें\",\"folder_path_copied\":\"फ़ोल्डर का पाथ कॉपी हो गया\",\"loading\":\"लोड हो रहा है…\",\"no_slides_yet\":\"अभी कोई स्लाइड नहीं\",\"slides_appear_as_the_agent_composes_them\":\"जैसे-जैसे एजेंट स्लाइड बनाता है, वे यहाँ दिखने लगती हैं।\",\"tab_art_direction\":\"कला निर्देशन\",\"tab_brief\":\"ब्रीफ़\",\"tab_outline\":\"रूपरेखा\",\"tab_slides\":\"स्लाइड\",\"unavailable\":\"यह सामग्री पढ़ी नहीं जा सकी।\"},\"libraryPanel\":{\"accepts_html\":\".html शैली दस्तावेज़ स्वीकार करता है\",\"accepts_pptx\":\".pptx फ़ाइल स्वीकार करता है\",\"built_in\":\"साथ आए\",\"cancel\":\"रद्द करें\",\"delete\":\"हटाएँ\",\"font_specimen\":\"Aa\",\"fonts\":\"फ़ॉन्ट: {{fonts}}\",\"import_style\":\"शैली आयात करें\",\"import_template\":\"टेम्पलेट आयात करें\",\"layouts_one\":\"{{count}} लेआउट\",\"layouts_other\":\"{{count}} लेआउट\",\"loading\":\"लोड हो रहा है…\",\"mine\":\"तुम्हारे\",\"new_name\":\"नया नाम\",\"no_styles_yet\":\"अभी कोई शैली नहीं\",\"no_templates_yet\":\"अभी कोई टेम्पलेट नहीं\",\"pin_style\":\"इस शैली को पिन करें\",\"pinned\":\"पिन किया\",\"reference_in_chat\":\"चैट में इसे इस तरह बताएँ:\",\"rename\":\"नाम बदलें\",\"save\":\"सहेजें\",\"select_a_style\":\"पूर्वावलोकन के लिए कोई शैली चुनें।\",\"select_a_template\":\"पूर्वावलोकन के लिए कोई टेम्पलेट चुनें।\",\"style_preview\":\"शैली का पूर्वावलोकन\",\"styles\":\"शैलियाँ\",\"styles_tip\":\"शैली दृश्य मिज़ाज तय करती है — रंग, टाइपोग्राफ़ी और लेआउट का एहसास। स्लाइड बनाते समय एजेंट इसका पालन करता है।\",\"templates\":\"टेम्पलेट\",\"templates_tip\":\"टेम्पलेट एक .pptx स्लाइड मास्टर है। यह थीम के रंग, फ़ॉन्ट और उपलब्ध लेआउट तय करता है।\",\"unpin_style\":\"इस शैली को अनपिन करें\"},\"manifest\":{\"description\":\"चैट में बताओ कि कैसा डेक चाहिए और असली .pptx वापस पाओ। एक एजेंट तुमसे सवाल पूछता है, ब्रीफ़, आउटलाइन और आर्ट डायरेक्शन लिखता है, फिर हर स्लाइड बनाता है और फ़ाइल तैयार करता है — और हर चीज़ बातचीत के साथ-साथ लाइव प्रीव्यू में दिखती जाती है। स्लाइड बनते वक़्त एनिमेटेड SVG के रूप में रेंडर होती हैं, इसलिए डाउनलोड का इंतज़ार करने की जगह डेक को आकार लेते देख सकते हो। दोबारा इस्तेमाल होने वाली स्टाइल और .pptx टेम्पलेट एक ही सामग्री को तीन अलग प्रेज़ेंटेशन जैसा दिखा सकते हैं।\",\"display_name\":\"PPTX Maker\",\"use_case_1\":\"किसी विचार, URL या स्रोत पाठ को लाइव slide preview और दोबारा उपयोग योग्य visual style वाली असली प्रस्तुति में बदलें।\",\"configuration_1\":\"पहली बार pinned engine इंस्टॉल करें, अधिक preview के लिए चाहें तो LibreOffice इंस्टॉल करें, output directory चुनें और दोबारा उपयोग करने के लिए HTML style या PPTX template import करें।\",\"highlight_1\":\"बातचीत से पूरी .pptx तक पहुँचो — Spec मोड सोच-समझकर योजना बनाता है, Vibe मोड किसी URL या चिपकाए टेक्स्ट को सीधे स्लाइड में बदल देता है\",\"highlight_2\":\"हर चीज़ का लाइव प्रीव्यू: ब्रीफ़, आउटलाइन, आर्ट डायरेक्शन, और बनते वक़्त एनिमेटेड SVG के रूप में स्लाइड\",\"highlight_3\":\"स्टाइल विज़ुअल मूड तय करती हैं और .pptx टेम्पलेट ढाँचा, इसलिए सामग्री दोबारा लिखे बिना एक डेक की शक्ल बदली जा सकती है\",\"highlight_4\":\"अपनी HTML स्टाइल या मौजूदा .pptx टेम्पलेट इम्पोर्ट करो और एजेंट उसके रंग, फ़ॉन्ट और लेआउट का पालन करता है\",\"highlight_5\":\"डैशबोर्ड छोड़े बिना तैयार फ़ाइल डाउनलोड करो या उसके फ़ोल्डर का पाथ कॉपी करो\",\"highlight_6\":\"सार्वजनिक spec-driven-presentation-maker इंजन को लपेटता है, जो sha256 पर पिन किए वर्शन से लाया जाता है; हाथ से कुछ इंस्टॉल नहीं करना पड़ता\",\"page_label\":\"PPTX Maker\"},\"pptxMakerPage\":{\"deck_output_directory\":\"प्रस्तुति आउटपुट फ़ोल्डर\",\"deck_output_directory_tip\":\"तैयार प्रस्तुतियाँ कहाँ लिखी जाती हैं। एजेंट इसी फ़ोल्डर में प्रस्तुतियाँ पढ़ता और लिखता है।\",\"decks\":\"प्रस्तुतियाँ\",\"decks_tip\":\"आउटपुट फ़ोल्डर में इंजन द्वारा बनाई गई सभी प्रस्तुतियाँ। किसी एक को चुनकर उसकी सामग्री देखें।\",\"engine_install_failed\":\"प्रस्तुति इंजन इंस्टॉल नहीं हो सका।\",\"engine_installing\":\"प्रस्तुति इंजन इंस्टॉल हो रहा है… {{seconds}} से॰\",\"engine_not_installed\":\"प्रस्तुति इंजन अभी इंस्टॉल नहीं है।\",\"engine_requirements\":\"इंजन की सत्यापित प्रतिलिपि डाउनलोड करता है — कुछ भी इंस्टॉल करने की ज़रूरत नहीं। {{tag}} पर तय किया गया।\",\"icon_packs_failed\":\"आइकन पैक इंस्टॉल नहीं हो सके।\",\"icon_packs_hint\":\"स्लाइड बनाने के लिए एजेंट को इनकी ज़रूरत है। इंजन के दो मुफ़्त आइकन सेट डाउनलोड करता है (लगभग 40 MB)।\",\"icon_packs_installing\":\"आइकन पैक इंस्टॉल हो रहे हैं… {{seconds}} से\",\"icon_packs_missing\":\"आइकन पैक अभी इंस्टॉल नहीं हुए हैं।\",\"install_engine\":\"इंजन इंस्टॉल करें\",\"install_icon_packs\":\"आइकन पैक इंस्टॉल करें\",\"loading\":\"लोड हो रहा है…\",\"mode_spec\":\"विवरण मोड\",\"mode_spec_hint\":\"पहले बातचीत, फिर ब्रीफ़, रूपरेखा और कला निर्देशन — स्लाइड सबसे बाद में।\",\"mode_style\":\"शैली रचयिता\",\"mode_style_hint\":\"एक पुनःप्रयोज्य शैली बनाएँ, जिसे बाद की किसी भी प्रस्तुति पर लगाया जा सके।\",\"mode_vibe\":\"झटपट मोड\",\"mode_vibe_hint\":\"कोई URL या थोड़ा पाठ चिपकाएँ और सीधे स्लाइड पाएँ।\",\"no_decks_yet\":\"अभी कोई प्रस्तुति नहीं\",\"no_decks_yet_hint\":\"ऊपर एक शुरू करें और एजेंट उसे यहाँ लिख देगा।\",\"no_matching_decks\":\"इस खोज से कोई प्रस्तुति मेल नहीं खाती\",\"optional_deps_missing\":\"{{labels}} इंस्टॉल नहीं है, इसलिए स्लाइड थंबनेल और PDF पूर्वावलोकन उपलब्ध नहीं हैं।\",\"optional_deps_missing_with_hint\":\"{{labels}} इंस्टॉल नहीं है, इसलिए स्लाइड थंबनेल और PDF पूर्वावलोकन उपलब्ध नहीं हैं। इसे इससे इंस्टॉल करें: {{command}}\",\"reset\":\"रीसेट करें\",\"retry_install\":\"इंस्टॉल फिर आज़माएँ\",\"save\":\"सहेजें\",\"saved\":\"सहेजा गया।\",\"search_decks\":\"प्रस्तुतियाँ खोजें…\",\"select_a_deck\":\"खोलने के लिए कोई प्रस्तुति चुनें।\",\"slide_count_one\":\"{{count}} स्लाइड\",\"slide_count_other\":\"{{count}} स्लाइड\",\"start_a_deck\":\"प्रस्तुति शुरू करें\",\"start_a_deck_tip\":\"प्रस्तुतियाँ चैट में बनती हैं। कोई मोड चुनें और ऐप उसे चलाने वाले एजेंट के साथ सत्र खोल देगा।\",\"stat_decks\":\"प्रस्तुतियाँ\",\"stat_finished\":\"तैयार फ़ाइलें\",\"stat_slides\":\"स्लाइड\",\"stat_styles\":\"शैलियाँ\",\"stat_templates\":\"टेम्पलेट\",\"subtitle\":\"चैट में प्रस्तुति का वर्णन करें और उसे असली .pptx बनते देखें\",\"title\":\"PPTX Maker\",\"view_decks\":\"प्रस्तुतियाँ\",\"view_library\":\"लाइब्रेरी\",\"view_settings\":\"सेटिंग्स\",\"view_styles\":\"शैलियाँ\",\"view_templates\":\"टेम्पलेट\"},\"slidePreview\":{\"preview_unavailable\":\"पूर्वावलोकन उपलब्ध नहीं\"}}}") },
+	hi: { apps: /* @__PURE__ */ JSON.parse("{\"pptxMaker\":{\"boardFrame\":{\"loading\":\"पूर्वावलोकन लोड हो रहा है…\",\"thumbnail\":\"शैली का थंबनेल\"},\"deckViewer\":{\"copy_folder_path\":\"फ़ोल्डर का पाथ कॉपी करें\",\"deck_not_found\":\"प्रस्तुति नहीं मिली\",\"download_pptx\":\".pptx डाउनलोड करें\",\"folder_path_copied\":\"फ़ोल्डर का पाथ कॉपी हो गया\",\"loading\":\"लोड हो रहा है…\",\"no_slides_yet\":\"अभी कोई स्लाइड नहीं\",\"slides_appear_as_the_agent_composes_them\":\"जैसे-जैसे एजेंट स्लाइड बनाता है, वे यहाँ दिखने लगती हैं।\",\"tab_art_direction\":\"कला निर्देशन\",\"tab_brief\":\"ब्रीफ़\",\"tab_outline\":\"रूपरेखा\",\"tab_slides\":\"स्लाइड\",\"unavailable\":\"यह सामग्री पढ़ी नहीं जा सकी।\"},\"libraryPanel\":{\"accepts_html\":\".html शैली दस्तावेज़ स्वीकार करता है\",\"accepts_pptx\":\".pptx फ़ाइल स्वीकार करता है\",\"built_in\":\"साथ आए\",\"cancel\":\"रद्द करें\",\"delete\":\"हटाएँ\",\"font_specimen\":\"Aa\",\"fonts\":\"फ़ॉन्ट: {{fonts}}\",\"import_style\":\"शैली आयात करें\",\"import_template\":\"टेम्पलेट आयात करें\",\"layouts_one\":\"{{count}} लेआउट\",\"layouts_other\":\"{{count}} लेआउट\",\"loading\":\"लोड हो रहा है…\",\"mine\":\"तुम्हारे\",\"new_name\":\"नया नाम\",\"no_styles_yet\":\"अभी कोई शैली नहीं\",\"no_templates_yet\":\"अभी कोई टेम्पलेट नहीं\",\"pin_style\":\"इस शैली को पिन करें\",\"pinned\":\"पिन किया\",\"reference_in_chat\":\"चैट में इसे इस तरह बताएँ:\",\"rename\":\"नाम बदलें\",\"save\":\"सहेजें\",\"select_a_style\":\"पूर्वावलोकन के लिए कोई शैली चुनें।\",\"select_a_template\":\"पूर्वावलोकन के लिए कोई टेम्पलेट चुनें।\",\"style_preview\":\"शैली का पूर्वावलोकन\",\"styles\":\"शैलियाँ\",\"styles_tip\":\"शैली दृश्य मिज़ाज तय करती है — रंग, टाइपोग्राफ़ी और लेआउट का एहसास। स्लाइड बनाते समय एजेंट इसका पालन करता है।\",\"templates\":\"टेम्पलेट\",\"templates_tip\":\"टेम्पलेट एक .pptx स्लाइड मास्टर है। यह थीम के रंग, फ़ॉन्ट और उपलब्ध लेआउट तय करता है।\",\"unpin_style\":\"इस शैली को अनपिन करें\"},\"manifest\":{\"description\":\"चैट में बताओ कि कैसा डेक चाहिए और असली .pptx वापस पाओ। एक एजेंट तुमसे सवाल पूछता है, ब्रीफ़, आउटलाइन और आर्ट डायरेक्शन लिखता है, फिर हर स्लाइड बनाता है और फ़ाइल तैयार करता है — और हर चीज़ बातचीत के साथ-साथ लाइव प्रीव्यू में दिखती जाती है। स्लाइड बनते वक़्त एनिमेटेड SVG के रूप में रेंडर होती हैं, इसलिए डाउनलोड का इंतज़ार करने की जगह डेक को आकार लेते देख सकते हो। दोबारा इस्तेमाल होने वाली स्टाइल और .pptx टेम्पलेट एक ही सामग्री को तीन अलग प्रेज़ेंटेशन जैसा दिखा सकते हैं।\",\"display_name\":\"PPTX Maker\",\"use_case_1\":\"किसी विचार, URL या स्रोत पाठ को लाइव slide preview और दोबारा उपयोग योग्य visual style वाली असली प्रस्तुति में बदलें।\",\"configuration_1\":\"पहली बार pinned engine इंस्टॉल करें, अधिक preview के लिए चाहें तो LibreOffice इंस्टॉल करें, output directory चुनें और दोबारा उपयोग करने के लिए HTML style या PPTX template import करें।\",\"highlight_1\":\"बातचीत से पूरी .pptx तक पहुँचो — Spec मोड सोच-समझकर योजना बनाता है, Vibe मोड किसी URL या चिपकाए टेक्स्ट को सीधे स्लाइड में बदल देता है\",\"highlight_2\":\"हर चीज़ का लाइव प्रीव्यू: ब्रीफ़, आउटलाइन, आर्ट डायरेक्शन, और बनते वक़्त एनिमेटेड SVG के रूप में स्लाइड\",\"highlight_3\":\"स्टाइल विज़ुअल मूड तय करती हैं और .pptx टेम्पलेट ढाँचा, इसलिए सामग्री दोबारा लिखे बिना एक डेक की शक्ल बदली जा सकती है\",\"highlight_4\":\"अपनी HTML स्टाइल या मौजूदा .pptx टेम्पलेट इम्पोर्ट करो और एजेंट उसके रंग, फ़ॉन्ट और लेआउट का पालन करता है\",\"highlight_5\":\"डैशबोर्ड छोड़े बिना तैयार फ़ाइल डाउनलोड करो या उसके फ़ोल्डर का पाथ कॉपी करो\",\"highlight_6\":\"सार्वजनिक spec-driven-presentation-maker इंजन को लपेटता है, जो sha256 पर पिन किए वर्शन से लाया जाता है; हाथ से कुछ इंस्टॉल नहीं करना पड़ता\",\"page_label\":\"PPTX Maker\"},\"pptxMakerPage\":{\"deck_output_directory\":\"प्रस्तुति आउटपुट फ़ोल्डर\",\"deck_output_directory_tip\":\"तैयार प्रस्तुतियाँ कहाँ लिखी जाती हैं। एजेंट इसी फ़ोल्डर में प्रस्तुतियाँ पढ़ता और लिखता है।\",\"decks\":\"प्रस्तुतियाँ\",\"decks_tip\":\"आउटपुट फ़ोल्डर में इंजन द्वारा बनाई गई सभी प्रस्तुतियाँ। किसी एक को चुनकर उसकी सामग्री देखें।\",\"loading\":\"लोड हो रहा है…\",\"mode_spec\":\"विवरण मोड\",\"mode_spec_hint\":\"पहले बातचीत, फिर ब्रीफ़, रूपरेखा और कला निर्देशन — स्लाइड सबसे बाद में।\",\"mode_style\":\"शैली रचयिता\",\"mode_style_hint\":\"एक पुनःप्रयोज्य शैली बनाएँ, जिसे बाद की किसी भी प्रस्तुति पर लगाया जा सके।\",\"mode_vibe\":\"झटपट मोड\",\"mode_vibe_hint\":\"कोई URL या थोड़ा पाठ चिपकाएँ और सीधे स्लाइड पाएँ।\",\"no_decks_yet\":\"अभी कोई प्रस्तुति नहीं\",\"no_decks_yet_hint\":\"ऊपर एक शुरू करें और एजेंट उसे यहाँ लिख देगा।\",\"no_matching_decks\":\"इस खोज से कोई प्रस्तुति मेल नहीं खाती\",\"reset\":\"रीसेट करें\",\"save\":\"सहेजें\",\"saved\":\"सहेजा गया।\",\"search_decks\":\"प्रस्तुतियाँ खोजें…\",\"select_a_deck\":\"खोलने के लिए कोई प्रस्तुति चुनें।\",\"slide_count_one\":\"{{count}} स्लाइड\",\"slide_count_other\":\"{{count}} स्लाइड\",\"start_a_deck\":\"प्रस्तुति शुरू करें\",\"start_a_deck_tip\":\"प्रस्तुतियाँ चैट में बनती हैं। कोई मोड चुनें और ऐप उसे चलाने वाले एजेंट के साथ सत्र खोल देगा।\",\"stat_decks\":\"प्रस्तुतियाँ\",\"stat_finished\":\"तैयार फ़ाइलें\",\"stat_slides\":\"स्लाइड\",\"stat_styles\":\"शैलियाँ\",\"stat_templates\":\"टेम्पलेट\",\"subtitle\":\"चैट में प्रस्तुति का वर्णन करें और उसे असली .pptx बनते देखें\",\"title\":\"PPTX Maker\",\"view_decks\":\"प्रस्तुतियाँ\",\"view_library\":\"लाइब्रेरी\",\"view_settings\":\"सेटिंग्स\",\"view_styles\":\"शैलियाँ\",\"view_templates\":\"टेम्पलेट\",\"soffice_path\":\"LibreOffice पथ\",\"soffice_path_tip\":\"सिर्फ़ तब ज़रूरी है जब PPTX Maker खुद LibreOffice न ढूँढ पाए: उसके soffice प्रोग्राम का पूरा पथ, जैसे D:\\\\LibreOffice\\\\program\\\\soffice.exe। सहेजने के बाद सेटअप कार्ड पर \\\"फिर जाँचें\\\" चुनें।\",\"soffice_path_placeholder\":\"अपने-आप मिलता है\",\"soffice_path_saved\":\"सहेजा गया। इसका इस्तेमाल करने के लिए सेटअप कार्ड पर \\\"फिर जाँचें\\\" चुनें।\"},\"setupCard\":{\"title\":\"PPTX Maker सेट अप करें\",\"intro\":\"एक क्लिक में PPTX Maker की ज़रूरत की हर चीज़ इंस्टॉल हो जाती है: प्रस्तुति इंजन की सत्यापित प्रतिलिपि ({{tag}}), उसका थंबनेल टूल और उसके दो आइकन सेट। हाथ से कुछ इंस्टॉल नहीं करना पड़ता।\",\"optional_title\":\"स्लाइड पूर्वावलोकन के लिए LibreOffice चाहिए\",\"optional_intro\":\"PPTX Maker तैयार है। LibreOffice वैकल्पिक है: यह स्लाइड पूर्वावलोकन बनाता है, और इसके बिना भी हर .pptx बनती है।\",\"action_start\":\"PPTX Maker सेट अप करें\",\"action_retry\":\"फिर आज़माएँ\",\"action_recheck\":\"फिर जाँचें\",\"action_running\":\"सेट अप हो रहा है…\",\"step_preflight\":\"इस कंप्यूटर की जाँच करें\",\"step_engine\":\"प्रस्तुति इंजन इंस्टॉल करें\",\"step_verify\":\"एक नमूना डेक से इंजन की जाँच करें\",\"step_pdftoppm\":\"स्लाइड थंबनेल तैयार करें\",\"step_icons\":\"आइकन सेट इंस्टॉल करें\",\"step_soffice\":\"LibreOffice ढूँढें (वैकल्पिक)\",\"status_pending\":\"प्रतीक्षा में\",\"status_running\":\"चल रहा है… {{seconds}} सेकंड\",\"status_done\":\"हो गया\",\"status_error\":\"विफल\",\"status_missing\":\"नहीं मिला\",\"found_at\":\"{{path}} पर मिला\",\"copy\":\"कॉपी करें\",\"copied\":\"कॉपी हो गया\",\"command_label\":\"इंस्टॉल कमांड\",\"hint_update_kirocrew\":\"यह Kiro Crew इस चरण के लिए बहुत पुराना है। Kiro Crew अपडेट करें, फिर \\\"फिर आज़माएँ\\\" चुनें।\",\"hint_sandbox\":\"PPTX Maker इंजन को सिर्फ़ Kiro Crew के सैंडबॉक्स में चलाता है, और यहाँ सैंडबॉक्स शुरू नहीं हो सका। ऊपर बताया गया कारण ठीक करें, फिर \\\"फिर आज़माएँ\\\" चुनें।\",\"hint_disk\":\"उस डिस्क पर कम से कम {{need}} खाली करें, फिर \\\"फिर आज़माएँ\\\" चुनें।\",\"hint_network\":\"जाँचें कि यह कंप्यूटर codeload.github.com, pypi.org, d1.awsstatic.com और registry.npmjs.org तक पहुँच सकता है, फिर \\\"फिर आज़माएँ\\\" चुनें।\",\"hint_uv_missing\":\"Kiro Crew के इंस्टॉल में उसका uv टूल नहीं है। Kiro Crew फिर से इंस्टॉल करें, फिर \\\"फिर आज़माएँ\\\" चुनें।\",\"hint_retry\":\"\\\"फिर आज़माएँ\\\" चुनें। अगर फिर विफल हो, तो ऊपर का संदेश कारण बताता है।\",\"hint_rebuild\":\"\\\"फिर आज़माएँ\\\" चुनें: PPTX Maker इंजन का परिवेश फिर से बनाकर उसकी दोबारा जाँच करता है।\",\"hint_in_use\":\"किसी दूसरे प्रोग्राम ने ये फ़ाइलें खोल रखी हैं (कोई इमेज व्यूअर, वायरस स्कैन, या अभी भी चल रही डेक चैट)। उसे बंद करें, फिर \\\"फिर आज़माएँ\\\" चुनें।\",\"hint_soffice_broken\":\"LibreOffice फिर से इंस्टॉल करें, या सेटिंग्स में किसी काम करने वाली प्रतिलिपि का पथ दें, फिर \\\"फिर जाँचें\\\" चुनें।\",\"hint_soffice_command\":\"इसे इस कमांड से इंस्टॉल करें, फिर \\\"फिर जाँचें\\\" चुनें:\",\"hint_soffice_admin\":\"इसे इंस्टॉल करने के लिए इस कंप्यूटर के किसी व्यवस्थापक की ज़रूरत है। उनसे यह कमांड चलाने को कहें, फिर \\\"फिर जाँचें\\\" चुनें। अगर LibreOffice कहीं और पहले से इंस्टॉल है, तो सेटिंग्स में उसका पथ दें।\",\"hint_soffice_download\":\"{{url}} से LibreOffice डाउनलोड करके इंस्टॉल करें, फिर \\\"फिर जाँचें\\\" चुनें। अगर यह ऐसी जगह इंस्टॉल है जहाँ PPTX Maker नहीं देखता, तो सेटिंग्स में उसका पथ दें।\"},\"slidePreview\":{\"preview_unavailable\":\"पूर्वावलोकन उपलब्ध नहीं\"}}}") },
 	it: { apps: { "pptxMaker": {
 		"boardFrame": {
 			"loading": "Caricamento dell’anteprima…",
@@ -704,16 +824,6 @@ var CATALOGS = {
 			"deck_output_directory_tip": "Dove vengono scritte le presentazioni finite. L’agente legge e scrive le presentazioni in questa cartella.",
 			"decks": "Presentazioni",
 			"decks_tip": "Tutte le presentazioni che il motore ha prodotto nella cartella di output. Scegline una per seguirne gli elaborati.",
-			"engine_install_failed": "Non è stato possibile installare il motore di presentazione.",
-			"engine_installing": "Installazione del motore di presentazione… {{seconds}} s",
-			"engine_not_installed": "Il motore di presentazione non è ancora installato.",
-			"engine_requirements": "Scarica una copia verificata del motore: non c'è nulla da installare. Fissato a {{tag}}.",
-			"icon_packs_failed": "Non è stato possibile installare i pacchetti di icone.",
-			"icon_packs_hint": "All’agente servono per comporre le slide. Scarica i due set di icone gratuiti del motore (circa 40 MB).",
-			"icon_packs_installing": "Installazione dei pacchetti di icone… {{seconds}} s",
-			"icon_packs_missing": "I pacchetti di icone non sono ancora installati.",
-			"install_engine": "Installa il motore",
-			"install_icon_packs": "Installa i pacchetti di icone",
 			"loading": "Caricamento…",
 			"mode_spec": "Modalità specifica",
 			"mode_spec_hint": "Prima un colloquio, poi un brief, una scaletta e una direzione artistica prima di qualsiasi diapositiva.",
@@ -724,10 +834,7 @@ var CATALOGS = {
 			"no_decks_yet": "Ancora nessuna presentazione",
 			"no_decks_yet_hint": "Avviane una qui sopra e l’agente la scriverà qui.",
 			"no_matching_decks": "Nessuna presentazione corrisponde a questa ricerca",
-			"optional_deps_missing": "{{labels}} non è installato, quindi le miniature delle diapositive e l’anteprima PDF non sono disponibili.",
-			"optional_deps_missing_with_hint": "{{labels}} non è installato, quindi le miniature delle diapositive e l’anteprima PDF non sono disponibili. Installalo con: {{command}}",
 			"reset": "Reimposta",
-			"retry_install": "Riprova l’installazione",
 			"save": "Salva",
 			"saved": "Salvato.",
 			"search_decks": "Cerca presentazioni…",
@@ -748,123 +855,52 @@ var CATALOGS = {
 			"view_library": "Libreria",
 			"view_settings": "Impostazioni",
 			"view_styles": "Stili",
-			"view_templates": "Modelli"
+			"view_templates": "Modelli",
+			"soffice_path": "Percorso di LibreOffice",
+			"soffice_path_tip": "Serve solo se PPTX Maker non trova LibreOffice da solo: il percorso completo del suo programma soffice, ad esempio D:\\LibreOffice\\program\\soffice.exe. Dopo averlo salvato, scegli Ricontrolla nella scheda di configurazione.",
+			"soffice_path_placeholder": "Trovato automaticamente",
+			"soffice_path_saved": "Salvato. Scegli Ricontrolla nella scheda di configurazione per usarlo."
+		},
+		"setupCard": {
+			"title": "Configura PPTX Maker",
+			"intro": "Un clic installa tutto ciò che serve a PPTX Maker: una copia verificata del motore di presentazione ({{tag}}), il suo strumento per le miniature e i suoi due set di icone. Niente da installare a mano.",
+			"optional_title": "Le anteprime delle slide richiedono LibreOffice",
+			"optional_intro": "PPTX Maker è pronto. LibreOffice è facoltativo: disegna le anteprime delle slide, e ogni .pptx viene creato anche senza.",
+			"action_start": "Configura PPTX Maker",
+			"action_retry": "Riprova",
+			"action_recheck": "Ricontrolla",
+			"action_running": "Configurazione in corso…",
+			"step_preflight": "Controlla questo computer",
+			"step_engine": "Installa il motore di presentazione",
+			"step_verify": "Prova il motore con una presentazione di esempio",
+			"step_pdftoppm": "Prepara le miniature delle slide",
+			"step_icons": "Installa i set di icone",
+			"step_soffice": "Trova LibreOffice (facoltativo)",
+			"status_pending": "In attesa",
+			"status_running": "In corso… {{seconds}} s",
+			"status_done": "Fatto",
+			"status_error": "Non riuscito",
+			"status_missing": "Non trovato",
+			"found_at": "Trovato in {{path}}",
+			"copy": "Copia",
+			"copied": "Copiato",
+			"command_label": "Comando di installazione",
+			"hint_update_kirocrew": "Questo Kiro Crew è troppo vecchio per questo passaggio. Aggiorna Kiro Crew, poi scegli Riprova.",
+			"hint_sandbox": "PPTX Maker esegue il motore solo nella sandbox di Kiro Crew, e qui la sandbox non è riuscita ad avviarsi. Risolvi la causa indicata sopra, poi scegli Riprova.",
+			"hint_disk": "Libera almeno {{need}} su quel disco, poi scegli Riprova.",
+			"hint_network": "Verifica che questo computer raggiunga codeload.github.com, pypi.org, d1.awsstatic.com e registry.npmjs.org, poi scegli Riprova.",
+			"hint_uv_missing": "All’installazione di Kiro Crew manca lo strumento uv. Reinstalla Kiro Crew, poi scegli Riprova.",
+			"hint_retry": "Scegli Riprova. Se non riesce di nuovo, il messaggio qui sopra spiega perché.",
+			"hint_rebuild": "Scegli Riprova: PPTX Maker ricostruisce l’ambiente del motore e lo prova di nuovo.",
+			"hint_in_use": "Un altro programma tiene aperti questi file (un visualizzatore di immagini, una scansione antivirus o una chat di presentazione ancora in corso). Chiudilo, poi scegli Riprova.",
+			"hint_soffice_broken": "Reinstalla LibreOffice, oppure indica nelle Impostazioni il percorso di una copia funzionante, poi scegli Ricontrolla.",
+			"hint_soffice_command": "Installalo con questo comando, poi scegli Ricontrolla:",
+			"hint_soffice_admin": "Per installarlo serve un amministratore di questo computer. Chiedigli di eseguire questo comando, poi scegli Ricontrolla. Se LibreOffice è già installato altrove, indica il suo percorso nelle Impostazioni.",
+			"hint_soffice_download": "Scarica LibreOffice da {{url}} e installalo, poi scegli Ricontrolla. Se è installato in un posto dove PPTX Maker non cerca, indica il suo percorso nelle Impostazioni."
 		},
 		"slidePreview": { "preview_unavailable": "Anteprima non disponibile" }
 	} } },
-	ja: { apps: { "pptxMaker": {
-		"boardFrame": {
-			"loading": "プレビューを読み込み中…",
-			"thumbnail": "スタイルサムネイル"
-		},
-		"deckViewer": {
-			"copy_folder_path": "フォルダーのパスをコピー",
-			"deck_not_found": "デッキが見つかりません",
-			"download_pptx": ".pptx をダウンロード",
-			"folder_path_copied": "フォルダーのパスをコピーしました",
-			"loading": "読み込み中…",
-			"no_slides_yet": "スライドはまだありません",
-			"slides_appear_as_the_agent_composes_them": "エージェントがスライドを作成すると、ここに表示されます。",
-			"tab_art_direction": "アートディレクション",
-			"tab_brief": "ブリーフ",
-			"tab_outline": "アウトライン",
-			"tab_slides": "スライド",
-			"unavailable": "この成果物は読み込めませんでした。"
-		},
-		"libraryPanel": {
-			"accepts_html": ".html スタイルドキュメントを受け入れます",
-			"accepts_pptx": ".pptx ファイルを受け入れます",
-			"built_in": "バンドル済み",
-			"cancel": "キャンセル",
-			"delete": "削除",
-			"font_specimen": "Aa",
-			"fonts": "フォント: {{fonts}}",
-			"import_style": "スタイルをインポート",
-			"import_template": "テンプレートをインポート",
-			"layouts_other": "{{count}} 個のレイアウト",
-			"loading": "読み込み中…",
-			"mine": "あなたのもの",
-			"new_name": "新しい名前",
-			"no_styles_yet": "スタイルはまだありません",
-			"no_templates_yet": "テンプレートはまだありません",
-			"pin_style": "このスタイルをピン留め",
-			"pinned": "ピン留め済み",
-			"reference_in_chat": "チャットで参照できます:",
-			"rename": "名前を変更",
-			"save": "保存",
-			"select_a_style": "スタイルを選択してプレビューを表示します。",
-			"select_a_template": "テンプレートを選択してプレビューを表示します。",
-			"style_preview": "スタイルプレビュー",
-			"styles": "スタイル",
-			"styles_tip": "スタイルは視覚的なムード — 色、タイプ、レイアウトの感覚です。エージェントがスライドを作成するときにこれに従います。",
-			"templates": "テンプレート",
-			"templates_tip": "テンプレートは、スライドレイアウトがテーマの色、フォント、利用可能なレイアウトを設定する .pptx です。",
-			"unpin_style": "このスタイルをピン留め解除"
-		},
-		"manifest": {
-			"use_case_1": "アイデア、URL、元テキストを、ライブスライドプレビューと再利用可能なビジュアルスタイルを備えた実際のプレゼンテーションに変換します。",
-			"configuration_1": "初回利用時に固定バージョンのエンジンをインストールし、必要に応じてプレビュー対応を広げる LibreOffice をインストールします。出力ディレクトリを選び、再利用する HTML スタイルや PPTX テンプレートをインポートします。",
-			"description": "チャットでデッキについて説明し、実際の .pptx を取得します。エージェントがインタビューを行い、ブリーフ、アウトライン、アートディレクションを作成してからすべてのスライドを作成し、ファイルを生成します。会話の横に表示されるライブプレビューで各成果物を見ることができます。スライドは構築されるときにアニメーション SVG としてレンダリングされるため、ダウンロードを待つ代わりにデッキが構築される様子を見ることができます。再利用可能なスタイルと .pptx テンプレートにより、同じコンテンツを 3 つの異なるプレゼンテーションのように見せることができます。",
-			"display_name": "PPTX Maker",
-			"highlight_1": "チャットで完成した .pptx を実現 — 仕様モードは注意深く計画し、Vibe モードは URL または貼り付けたテキストをすぐにスライドに変換します",
-			"highlight_2": "すべての成果物のライブプレビュー: ブリーフ、アウトライン、アートディレクション、その後は作成中のアニメーション SVG としてのスライド",
-			"highlight_3": "スタイルが視覚的なムードを設定し、.pptx テンプレートが構造を設定するため、1 つのデッキをコンテンツを書き直さずに再スキン化できます",
-			"highlight_4": "独自の HTML スタイルまたは既存の .pptx テンプレートをインポートすると、エージェントはその色、フォント、レイアウトに従います",
-			"highlight_5": "ダッシュボードを離れずに、完成したファイルをダウンロードしたり、そのフォルダーのパスをコピーしたりできます",
-			"highlight_6": "公開の仕様駆動型プレゼンテーションメーカーエンジンをラップし、sha256 ピン留めされたバージョンで取得します。手動でインストールするものはありません",
-			"page_label": "PPTX Maker"
-		},
-		"pptxMakerPage": {
-			"deck_output_directory": "デッキ出力ディレクトリ",
-			"deck_output_directory_tip": "完成したデッキが書き込まれる場所。エージェントはこのフォルダーの下のデッキを読み書きします。",
-			"decks": "デッキ",
-			"decks_tip": "エンジンが出力ディレクトリの下で作成したすべてのデッキ。1 つを選択してその成果物を見ます。",
-			"engine_install_failed": "プレゼンテーションエンジンをインストールできませんでした。",
-			"engine_installing": "プレゼンテーションエンジンをインストール中… {{seconds}}s",
-			"engine_not_installed": "プレゼンテーションエンジンはまだインストールされていません。",
-			"engine_requirements": "エンジンの検証済みコピーをダウンロードします — インストールするものはありません。{{tag}} にピン留めされています。",
-			"icon_packs_failed": "アイコンパックをインストールできませんでした。",
-			"icon_packs_hint": "エージェントがスライドを作成するのに必要です。エンジンの無料アイコンセット 2 種類 (約 40 MB) をダウンロードします。",
-			"icon_packs_installing": "アイコンパックをインストールしています… {{seconds}} 秒",
-			"icon_packs_missing": "アイコンパックはまだインストールされていません。",
-			"install_engine": "エンジンをインストール",
-			"install_icon_packs": "アイコンパックをインストール",
-			"loading": "読み込み中…",
-			"mode_spec": "仕様モード",
-			"mode_spec_hint": "最初にインタビューを行い、その後、スライドの前にブリーフ、アウトライン、アートディレクションを行います。",
-			"mode_style": "スタイルクリエーター",
-			"mode_style_hint": "後で任意のデッキに適用できる再利用可能な視覚的スタイルを構築します。",
-			"mode_vibe": "Vibe モード",
-			"mode_vibe_hint": "URL またはテキストを貼り付けて、すぐにスライドを取得します。",
-			"no_decks_yet": "デッキはまだありません",
-			"no_decks_yet_hint": "上記で 1 つを開始すると、エージェントがここに書き込みます。",
-			"no_matching_decks": "その検索に一致するデッキはありません",
-			"optional_deps_missing": "{{labels}} がインストールされていないため、スライドサムネイルと PDF プレビューは利用できません。",
-			"optional_deps_missing_with_hint": "{{labels}} がインストールされていないため、スライドサムネイルと PDF プレビューは利用できません。以下を使用してインストールしてください: {{command}}",
-			"reset": "リセット",
-			"retry_install": "インストールをもう一度試す",
-			"save": "保存",
-			"saved": "保存しました。",
-			"search_decks": "デッキを検索…",
-			"select_a_deck": "デッキを選択して開きます。",
-			"slide_count_other": "{{count}} 個のスライド",
-			"start_a_deck": "デッキを開始",
-			"start_a_deck_tip": "デッキの生成はチャットで行われます。モードを選択すると、アプリはそれを実行するエージェントのセッションを開きます。",
-			"stat_decks": "デッキ",
-			"stat_finished": "完成したファイル",
-			"stat_slides": "スライド",
-			"stat_styles": "スタイル",
-			"stat_templates": "テンプレート",
-			"subtitle": "チャットでデッキについて説明し、実際の .pptx になる様子を見ます",
-			"title": "PPTX Maker",
-			"view_decks": "デッキ",
-			"view_library": "ライブラリ",
-			"view_settings": "設定",
-			"view_styles": "スタイル",
-			"view_templates": "テンプレート"
-		},
-		"slidePreview": { "preview_unavailable": "プレビューは利用できません" }
-	} } },
+	ja: { apps: /* @__PURE__ */ JSON.parse("{\"pptxMaker\":{\"boardFrame\":{\"loading\":\"プレビューを読み込み中…\",\"thumbnail\":\"スタイルサムネイル\"},\"deckViewer\":{\"copy_folder_path\":\"フォルダーのパスをコピー\",\"deck_not_found\":\"デッキが見つかりません\",\"download_pptx\":\".pptx をダウンロード\",\"folder_path_copied\":\"フォルダーのパスをコピーしました\",\"loading\":\"読み込み中…\",\"no_slides_yet\":\"スライドはまだありません\",\"slides_appear_as_the_agent_composes_them\":\"エージェントがスライドを作成すると、ここに表示されます。\",\"tab_art_direction\":\"アートディレクション\",\"tab_brief\":\"ブリーフ\",\"tab_outline\":\"アウトライン\",\"tab_slides\":\"スライド\",\"unavailable\":\"この成果物は読み込めませんでした。\"},\"libraryPanel\":{\"accepts_html\":\".html スタイルドキュメントを受け入れます\",\"accepts_pptx\":\".pptx ファイルを受け入れます\",\"built_in\":\"バンドル済み\",\"cancel\":\"キャンセル\",\"delete\":\"削除\",\"font_specimen\":\"Aa\",\"fonts\":\"フォント: {{fonts}}\",\"import_style\":\"スタイルをインポート\",\"import_template\":\"テンプレートをインポート\",\"layouts_other\":\"{{count}} 個のレイアウト\",\"loading\":\"読み込み中…\",\"mine\":\"あなたのもの\",\"new_name\":\"新しい名前\",\"no_styles_yet\":\"スタイルはまだありません\",\"no_templates_yet\":\"テンプレートはまだありません\",\"pin_style\":\"このスタイルをピン留め\",\"pinned\":\"ピン留め済み\",\"reference_in_chat\":\"チャットで参照できます:\",\"rename\":\"名前を変更\",\"save\":\"保存\",\"select_a_style\":\"スタイルを選択してプレビューを表示します。\",\"select_a_template\":\"テンプレートを選択してプレビューを表示します。\",\"style_preview\":\"スタイルプレビュー\",\"styles\":\"スタイル\",\"styles_tip\":\"スタイルは視覚的なムード — 色、タイプ、レイアウトの感覚です。エージェントがスライドを作成するときにこれに従います。\",\"templates\":\"テンプレート\",\"templates_tip\":\"テンプレートは、スライドレイアウトがテーマの色、フォント、利用可能なレイアウトを設定する .pptx です。\",\"unpin_style\":\"このスタイルをピン留め解除\"},\"manifest\":{\"use_case_1\":\"アイデア、URL、元テキストを、ライブスライドプレビューと再利用可能なビジュアルスタイルを備えた実際のプレゼンテーションに変換します。\",\"configuration_1\":\"初回利用時に固定バージョンのエンジンをインストールし、必要に応じてプレビュー対応を広げる LibreOffice をインストールします。出力ディレクトリを選び、再利用する HTML スタイルや PPTX テンプレートをインポートします。\",\"description\":\"チャットでデッキについて説明し、実際の .pptx を取得します。エージェントがインタビューを行い、ブリーフ、アウトライン、アートディレクションを作成してからすべてのスライドを作成し、ファイルを生成します。会話の横に表示されるライブプレビューで各成果物を見ることができます。スライドは構築されるときにアニメーション SVG としてレンダリングされるため、ダウンロードを待つ代わりにデッキが構築される様子を見ることができます。再利用可能なスタイルと .pptx テンプレートにより、同じコンテンツを 3 つの異なるプレゼンテーションのように見せることができます。\",\"display_name\":\"PPTX Maker\",\"highlight_1\":\"チャットで完成した .pptx を実現 — 仕様モードは注意深く計画し、Vibe モードは URL または貼り付けたテキストをすぐにスライドに変換します\",\"highlight_2\":\"すべての成果物のライブプレビュー: ブリーフ、アウトライン、アートディレクション、その後は作成中のアニメーション SVG としてのスライド\",\"highlight_3\":\"スタイルが視覚的なムードを設定し、.pptx テンプレートが構造を設定するため、1 つのデッキをコンテンツを書き直さずに再スキン化できます\",\"highlight_4\":\"独自の HTML スタイルまたは既存の .pptx テンプレートをインポートすると、エージェントはその色、フォント、レイアウトに従います\",\"highlight_5\":\"ダッシュボードを離れずに、完成したファイルをダウンロードしたり、そのフォルダーのパスをコピーしたりできます\",\"highlight_6\":\"公開の仕様駆動型プレゼンテーションメーカーエンジンをラップし、sha256 ピン留めされたバージョンで取得します。手動でインストールするものはありません\",\"page_label\":\"PPTX Maker\"},\"pptxMakerPage\":{\"deck_output_directory\":\"デッキ出力ディレクトリ\",\"deck_output_directory_tip\":\"完成したデッキが書き込まれる場所。エージェントはこのフォルダーの下のデッキを読み書きします。\",\"decks\":\"デッキ\",\"decks_tip\":\"エンジンが出力ディレクトリの下で作成したすべてのデッキ。1 つを選択してその成果物を見ます。\",\"loading\":\"読み込み中…\",\"mode_spec\":\"仕様モード\",\"mode_spec_hint\":\"最初にインタビューを行い、その後、スライドの前にブリーフ、アウトライン、アートディレクションを行います。\",\"mode_style\":\"スタイルクリエーター\",\"mode_style_hint\":\"後で任意のデッキに適用できる再利用可能な視覚的スタイルを構築します。\",\"mode_vibe\":\"Vibe モード\",\"mode_vibe_hint\":\"URL またはテキストを貼り付けて、すぐにスライドを取得します。\",\"no_decks_yet\":\"デッキはまだありません\",\"no_decks_yet_hint\":\"上記で 1 つを開始すると、エージェントがここに書き込みます。\",\"no_matching_decks\":\"その検索に一致するデッキはありません\",\"reset\":\"リセット\",\"save\":\"保存\",\"saved\":\"保存しました。\",\"search_decks\":\"デッキを検索…\",\"select_a_deck\":\"デッキを選択して開きます。\",\"slide_count_other\":\"{{count}} 個のスライド\",\"start_a_deck\":\"デッキを開始\",\"start_a_deck_tip\":\"デッキの生成はチャットで行われます。モードを選択すると、アプリはそれを実行するエージェントのセッションを開きます。\",\"stat_decks\":\"デッキ\",\"stat_finished\":\"完成したファイル\",\"stat_slides\":\"スライド\",\"stat_styles\":\"スタイル\",\"stat_templates\":\"テンプレート\",\"subtitle\":\"チャットでデッキについて説明し、実際の .pptx になる様子を見ます\",\"title\":\"PPTX Maker\",\"view_decks\":\"デッキ\",\"view_library\":\"ライブラリ\",\"view_settings\":\"設定\",\"view_styles\":\"スタイル\",\"view_templates\":\"テンプレート\",\"soffice_path\":\"LibreOffice のパス\",\"soffice_path_tip\":\"PPTX Maker が LibreOffice を自動で見つけられない場合のみ必要です。soffice プログラムのフルパスを指定します (例: D:\\\\LibreOffice\\\\program\\\\soffice.exe)。保存したら、セットアップカードで「再確認」を選んでください。\",\"soffice_path_placeholder\":\"自動で検出\",\"soffice_path_saved\":\"保存しました。使うにはセットアップカードで「再確認」を選んでください。\"},\"setupCard\":{\"title\":\"PPTX Maker をセットアップ\",\"intro\":\"ワンクリックで PPTX Maker に必要なものをすべてインストールします: 検証済みのプレゼンテーションエンジン ({{tag}})、サムネイルツール、2 つのアイコンパック。手動でインストールするものはありません。\",\"optional_title\":\"スライドのプレビューには LibreOffice が必要です\",\"optional_intro\":\"PPTX Maker の準備ができました。LibreOffice は任意です。スライドのプレビューを描画するもので、なくても .pptx はすべて作成されます。\",\"action_start\":\"PPTX Maker をセットアップ\",\"action_retry\":\"再試行\",\"action_recheck\":\"再確認\",\"action_running\":\"セットアップ中…\",\"step_preflight\":\"このコンピューターを確認\",\"step_engine\":\"プレゼンテーションエンジンをインストール\",\"step_verify\":\"サンプルのデッキでエンジンをテスト\",\"step_pdftoppm\":\"スライドのサムネイルを準備\",\"step_icons\":\"アイコンパックをインストール\",\"step_soffice\":\"LibreOffice を探す (任意)\",\"status_pending\":\"待機中\",\"status_running\":\"実行中… {{seconds}} 秒\",\"status_done\":\"完了\",\"status_error\":\"失敗\",\"status_missing\":\"見つかりません\",\"found_at\":\"{{path}} にあります\",\"copy\":\"コピー\",\"copied\":\"コピーしました\",\"command_label\":\"インストールコマンド\",\"hint_update_kirocrew\":\"この Kiro Crew はこの手順には古すぎます。Kiro Crew を更新してから「再試行」を選んでください。\",\"hint_sandbox\":\"PPTX Maker はエンジンを Kiro Crew のサンドボックス内でのみ実行しますが、ここではサンドボックスを起動できませんでした。上に表示された原因を解決してから「再試行」を選んでください。\",\"hint_disk\":\"そのディスクの空き容量を {{need}} 以上確保してから「再試行」を選んでください。\",\"hint_network\":\"このコンピューターから codeload.github.com、pypi.org、d1.awsstatic.com、registry.npmjs.org にアクセスできることを確認してから「再試行」を選んでください。\",\"hint_uv_missing\":\"Kiro Crew のインストールに uv ツールがありません。Kiro Crew を再インストールしてから「再試行」を選んでください。\",\"hint_retry\":\"「再試行」を選んでください。再び失敗した場合は、上のメッセージに理由が表示されます。\",\"hint_rebuild\":\"「再試行」を選んでください。PPTX Maker がエンジンの環境を作り直してもう一度テストします。\",\"hint_in_use\":\"別のプログラムがこれらのファイルを開いています (画像ビューアー、ウイルススキャン、実行中のデッキのチャットなど)。それを閉じてから「再試行」を選んでください。\",\"hint_soffice_broken\":\"LibreOffice を再インストールするか、動作するコピーのパスを設定で指定してから「再確認」を選んでください。\",\"hint_soffice_command\":\"次のコマンドでインストールしてから「再確認」を選んでください:\",\"hint_soffice_admin\":\"インストールにはこのコンピューターの管理者が必要です。管理者にこのコマンドの実行を依頼してから「再確認」を選んでください。LibreOffice が別の場所にインストール済みなら、そのパスを設定で指定してください。\",\"hint_soffice_download\":\"{{url}} から LibreOffice をダウンロードしてインストールしてから「再確認」を選んでください。PPTX Maker が探さない場所にインストールされている場合は、そのパスを設定で指定してください。\"},\"slidePreview\":{\"preview_unavailable\":\"プレビューは利用できません\"}}}") },
 	ko: { apps: { "pptxMaker": {
 		"boardFrame": {
 			"loading": "미리보기를 불러오는 중…",
@@ -932,16 +968,6 @@ var CATALOGS = {
 			"deck_output_directory_tip": "완성된 덱이 기록되는 위치입니다. 에이전트는 이 폴더 아래의 덱을 읽고 씁니다.",
 			"decks": "덱",
 			"decks_tip": "엔진이 출력 디렉터리 아래에 만든 모든 덱입니다. 하나를 선택하면 산출물을 볼 수 있습니다.",
-			"engine_install_failed": "프레젠테이션 엔진을 설치할 수 없습니다.",
-			"engine_installing": "프레젠테이션 엔진 설치 중… {{seconds}}초",
-			"engine_not_installed": "프레젠테이션 엔진이 아직 설치되지 않았습니다.",
-			"engine_requirements": "엔진의 검증된 사본을 다운로드합니다 — 설치할 것은 없습니다. {{tag}}에 고정되어 있습니다.",
-			"icon_packs_failed": "아이콘 팩을 설치하지 못했습니다.",
-			"icon_packs_hint": "에이전트가 슬라이드를 구성하려면 필요합니다. 엔진의 무료 아이콘 세트 두 개(약 40MB)를 내려받습니다.",
-			"icon_packs_installing": "아이콘 팩을 설치하는 중… {{seconds}}초",
-			"icon_packs_missing": "아이콘 팩이 아직 설치되지 않았습니다.",
-			"install_engine": "엔진 설치",
-			"install_icon_packs": "아이콘 팩 설치",
 			"loading": "불러오는 중…",
 			"mode_spec": "스펙 모드",
 			"mode_spec_hint": "먼저 인터뷰를 하고, 슬라이드 전에 브리프, 개요, 아트 디렉션을 만듭니다.",
@@ -952,10 +978,7 @@ var CATALOGS = {
 			"no_decks_yet": "아직 덱 없음",
 			"no_decks_yet_hint": "위에서 하나를 시작하면 에이전트가 여기에 작성합니다.",
 			"no_matching_decks": "검색과 일치하는 덱이 없습니다",
-			"optional_deps_missing": "{{labels}}이(가) 설치되지 않아 슬라이드 썸네일과 PDF 미리보기를 사용할 수 없습니다.",
-			"optional_deps_missing_with_hint": "{{labels}}이(가) 설치되지 않아 슬라이드 썸네일과 PDF 미리보기를 사용할 수 없습니다. 다음으로 설치하세요: {{command}}",
 			"reset": "초기화",
-			"retry_install": "설치 다시 시도",
 			"save": "저장",
 			"saved": "저장되었습니다.",
 			"search_decks": "덱 검색…",
@@ -974,7 +997,48 @@ var CATALOGS = {
 			"view_library": "라이브러리",
 			"view_settings": "설정",
 			"view_styles": "스타일",
-			"view_templates": "템플릿"
+			"view_templates": "템플릿",
+			"soffice_path": "LibreOffice 경로",
+			"soffice_path_tip": "PPTX Maker가 LibreOffice를 스스로 찾지 못할 때만 필요합니다. soffice 프로그램의 전체 경로를 입력하세요(예: D:\\LibreOffice\\program\\soffice.exe). 저장한 뒤 설정 카드에서 다시 확인을 선택하세요.",
+			"soffice_path_placeholder": "자동으로 찾음",
+			"soffice_path_saved": "저장했습니다. 사용하려면 설정 카드에서 다시 확인을 선택하세요."
+		},
+		"setupCard": {
+			"title": "PPTX Maker 설정",
+			"intro": "한 번의 클릭으로 PPTX Maker에 필요한 모든 것을 설치합니다. 검증된 프레젠테이션 엔진 사본({{tag}}), 썸네일 도구, 아이콘 세트 두 개입니다. 직접 설치할 것은 없습니다.",
+			"optional_title": "슬라이드 미리보기에는 LibreOffice가 필요합니다",
+			"optional_intro": "PPTX Maker가 준비되었습니다. LibreOffice는 선택 사항입니다. 슬라이드 미리보기를 그리며, 없어도 모든 .pptx는 만들어집니다.",
+			"action_start": "PPTX Maker 설정",
+			"action_retry": "다시 시도",
+			"action_recheck": "다시 확인",
+			"action_running": "설정하는 중…",
+			"step_preflight": "이 컴퓨터 확인",
+			"step_engine": "프레젠테이션 엔진 설치",
+			"step_verify": "샘플 덱으로 엔진 테스트",
+			"step_pdftoppm": "슬라이드 썸네일 준비",
+			"step_icons": "아이콘 세트 설치",
+			"step_soffice": "LibreOffice 찾기(선택)",
+			"status_pending": "대기 중",
+			"status_running": "진행 중… {{seconds}}초",
+			"status_done": "완료",
+			"status_error": "실패",
+			"status_missing": "찾을 수 없음",
+			"found_at": "{{path}}에서 찾음",
+			"copy": "복사",
+			"copied": "복사됨",
+			"command_label": "설치 명령",
+			"hint_update_kirocrew": "이 Kiro Crew는 이 단계에 비해 너무 오래되었습니다. Kiro Crew를 업데이트한 다음 다시 시도를 선택하세요.",
+			"hint_sandbox": "PPTX Maker는 Kiro Crew의 샌드박스 안에서만 엔진을 실행하는데, 이 컴퓨터에서는 샌드박스를 시작할 수 없었습니다. 위에 표시된 원인을 해결한 다음 다시 시도를 선택하세요.",
+			"hint_disk": "해당 디스크에서 {{need}} 이상을 확보한 다음 다시 시도를 선택하세요.",
+			"hint_network": "이 컴퓨터가 codeload.github.com, pypi.org, d1.awsstatic.com, registry.npmjs.org에 접속할 수 있는지 확인한 다음 다시 시도를 선택하세요.",
+			"hint_uv_missing": "Kiro Crew 설치에 uv 도구가 없습니다. Kiro Crew를 다시 설치한 다음 다시 시도를 선택하세요.",
+			"hint_retry": "다시 시도를 선택하세요. 또 실패하면 위 메시지에 이유가 나옵니다.",
+			"hint_rebuild": "다시 시도를 선택하세요. PPTX Maker가 엔진 환경을 다시 만들고 다시 테스트합니다.",
+			"hint_in_use": "다른 프로그램이 이 파일들을 열고 있습니다(이미지 뷰어, 바이러스 검사, 아직 실행 중인 덱 채팅 등). 그 프로그램을 닫은 다음 다시 시도를 선택하세요.",
+			"hint_soffice_broken": "LibreOffice를 다시 설치하거나 설정에서 작동하는 사본의 경로를 지정한 다음 다시 확인을 선택하세요.",
+			"hint_soffice_command": "이 명령으로 설치한 다음 다시 확인을 선택하세요:",
+			"hint_soffice_admin": "설치하려면 이 컴퓨터의 관리자가 필요합니다. 관리자에게 이 명령을 실행해 달라고 요청한 다음 다시 확인을 선택하세요. LibreOffice가 이미 다른 곳에 설치되어 있다면 설정에서 경로를 지정하세요.",
+			"hint_soffice_download": "{{url}}에서 LibreOffice를 내려받아 설치한 다음 다시 확인을 선택하세요. PPTX Maker가 찾지 않는 곳에 설치되어 있다면 설정에서 경로를 지정하세요."
 		},
 		"slidePreview": { "preview_unavailable": "미리보기를 사용할 수 없음" }
 	} } },
@@ -1047,16 +1111,6 @@ var CATALOGS = {
 			"deck_output_directory_tip": "Onde são escritas as apresentações concluídas. O agente lê e escreve apresentações dentro desta pasta.",
 			"decks": "Apresentações",
 			"decks_tip": "Todas as apresentações que o motor produziu na pasta de saída. Escolha uma para acompanhar os seus resultados.",
-			"engine_install_failed": "Não foi possível instalar o motor de apresentações.",
-			"engine_installing": "A instalar o motor de apresentações… {{seconds}} s",
-			"engine_not_installed": "O motor de apresentações ainda não está instalado.",
-			"engine_requirements": "Baixa uma cópia verificada do motor — nada a instalar. Fixado em {{tag}}.",
-			"icon_packs_failed": "Não foi possível instalar os pacotes de ícones.",
-			"icon_packs_hint": "O agente precisa deles para compor os slides. Baixa os dois conjuntos de ícones gratuitos do mecanismo (cerca de 40 MB).",
-			"icon_packs_installing": "Instalando os pacotes de ícones… {{seconds}} s",
-			"icon_packs_missing": "Os pacotes de ícones ainda não estão instalados.",
-			"install_engine": "Instalar o motor",
-			"install_icon_packs": "Instalar pacotes de ícones",
 			"loading": "A carregar…",
 			"mode_spec": "Modo especificação",
 			"mode_spec_hint": "Primeiro uma entrevista, depois um briefing, uma estrutura e uma direção de arte antes de qualquer diapositivo.",
@@ -1067,10 +1121,7 @@ var CATALOGS = {
 			"no_decks_yet": "Ainda sem apresentações",
 			"no_decks_yet_hint": "Comece uma acima e o agente escreve-a aqui.",
 			"no_matching_decks": "Nenhuma apresentação corresponde a essa pesquisa",
-			"optional_deps_missing": "{{labels}} não está instalado, por isso as miniaturas dos diapositivos e a pré-visualização em PDF não estão disponíveis.",
-			"optional_deps_missing_with_hint": "{{labels}} não está instalado, por isso as miniaturas dos diapositivos e a pré-visualização em PDF não estão disponíveis. Instale-o com: {{command}}",
 			"reset": "Reverter",
-			"retry_install": "Tentar instalar de novo",
 			"save": "Guardar",
 			"saved": "Guardado.",
 			"search_decks": "Pesquisar apresentações…",
@@ -1091,129 +1142,52 @@ var CATALOGS = {
 			"view_library": "Biblioteca",
 			"view_settings": "Definições",
 			"view_styles": "Estilos",
-			"view_templates": "Modelos"
+			"view_templates": "Modelos",
+			"soffice_path": "Caminho do LibreOffice",
+			"soffice_path_tip": "Só é preciso se o PPTX Maker não encontrar o LibreOffice sozinho: o caminho completo do programa soffice, por exemplo D:\\LibreOffice\\program\\soffice.exe. Depois de guardar, escolha Verificar de novo no cartão de configuração.",
+			"soffice_path_placeholder": "Encontrado automaticamente",
+			"soffice_path_saved": "Guardado. Escolha Verificar de novo no cartão de configuração para o usar."
+		},
+		"setupCard": {
+			"title": "Configurar o PPTX Maker",
+			"intro": "Um clique instala tudo o que o PPTX Maker precisa: uma cópia verificada do motor de apresentações ({{tag}}), a ferramenta de miniaturas e os dois conjuntos de ícones. Nada para instalar à mão.",
+			"optional_title": "As pré-visualizações dos diapositivos precisam do LibreOffice",
+			"optional_intro": "O PPTX Maker está pronto. O LibreOffice é opcional: ele desenha as pré-visualizações dos diapositivos, e todo .pptx é gerado sem ele.",
+			"action_start": "Configurar o PPTX Maker",
+			"action_retry": "Tentar de novo",
+			"action_recheck": "Verificar de novo",
+			"action_running": "A configurar…",
+			"step_preflight": "Verificar este computador",
+			"step_engine": "Instalar o motor de apresentações",
+			"step_verify": "Testar o motor com uma apresentação de exemplo",
+			"step_pdftoppm": "Preparar as miniaturas dos diapositivos",
+			"step_icons": "Instalar os conjuntos de ícones",
+			"step_soffice": "Procurar o LibreOffice (opcional)",
+			"status_pending": "Em espera",
+			"status_running": "Em curso… {{seconds}} s",
+			"status_done": "Concluído",
+			"status_error": "Falhou",
+			"status_missing": "Não encontrado",
+			"found_at": "Encontrado em {{path}}",
+			"copy": "Copiar",
+			"copied": "Copiado",
+			"command_label": "Comando de instalação",
+			"hint_update_kirocrew": "Este Kiro Crew é antigo demais para este passo. Atualize o Kiro Crew e depois escolha Tentar de novo.",
+			"hint_sandbox": "O PPTX Maker só executa o motor dentro do ambiente isolado do Kiro Crew, e esse ambiente não conseguiu iniciar aqui. Corrija a causa mostrada acima e depois escolha Tentar de novo.",
+			"hint_disk": "Liberte pelo menos {{need}} nesse disco e depois escolha Tentar de novo.",
+			"hint_network": "Verifique se este computador consegue chegar a codeload.github.com, pypi.org, d1.awsstatic.com e registry.npmjs.org e depois escolha Tentar de novo.",
+			"hint_uv_missing": "Falta à instalação do Kiro Crew a ferramenta uv. Reinstale o Kiro Crew e depois escolha Tentar de novo.",
+			"hint_retry": "Escolha Tentar de novo. Se voltar a falhar, a mensagem acima diz porquê.",
+			"hint_rebuild": "Escolha Tentar de novo: o PPTX Maker reconstrói o ambiente do motor e testa-o outra vez.",
+			"hint_in_use": "Outro programa tem estes ficheiros abertos (um visualizador de imagens, uma análise antivírus ou um chat de apresentação ainda em curso). Feche-o e depois escolha Tentar de novo.",
+			"hint_soffice_broken": "Reinstale o LibreOffice, ou indique nas Definições o caminho de uma cópia que funcione, e depois escolha Verificar de novo.",
+			"hint_soffice_command": "Instale-o com este comando e depois escolha Verificar de novo:",
+			"hint_soffice_admin": "Instalá-lo exige um administrador deste computador. Peça-lhe que execute este comando e depois escolha Verificar de novo. Se o LibreOffice já estiver instalado noutro sítio, indique o caminho nas Definições.",
+			"hint_soffice_download": "Descarregue o LibreOffice de {{url}} e instale-o, e depois escolha Verificar de novo. Se estiver instalado num sítio onde o PPTX Maker não procura, indique o caminho nas Definições."
 		},
 		"slidePreview": { "preview_unavailable": "Pré-visualização não disponível" }
 	} } },
-	ru: { apps: { "pptxMaker": {
-		"boardFrame": {
-			"loading": "Загрузка предпросмотра…",
-			"thumbnail": "Миниатюра стиля"
-		},
-		"deckViewer": {
-			"copy_folder_path": "Скопировать путь к папке",
-			"deck_not_found": "Презентация не найдена",
-			"download_pptx": "Скачать .pptx",
-			"folder_path_copied": "Путь к папке скопирован",
-			"loading": "Загрузка…",
-			"no_slides_yet": "Слайдов пока нет",
-			"slides_appear_as_the_agent_composes_them": "Слайды появляются здесь по мере того, как агент их собирает.",
-			"tab_art_direction": "Арт-дирекция",
-			"tab_brief": "Брифинг",
-			"tab_outline": "Структура",
-			"tab_slides": "Слайды",
-			"unavailable": "Не удалось прочитать этот результат."
-		},
-		"libraryPanel": {
-			"accepts_html": "Принимает документ стиля .html",
-			"accepts_pptx": "Принимает файл .pptx",
-			"built_in": "Встроенные",
-			"cancel": "Отмена",
-			"delete": "Удалить",
-			"font_specimen": "Aa",
-			"fonts": "Шрифты: {{fonts}}",
-			"import_style": "Импортировать стиль",
-			"import_template": "Импортировать шаблон",
-			"layouts_few": "{{count}} макета",
-			"layouts_many": "{{count}} макетов",
-			"layouts_one": "{{count}} макет",
-			"layouts_other": "{{count}} макета",
-			"loading": "Загрузка…",
-			"mine": "Ваши",
-			"new_name": "Новое название",
-			"no_styles_yet": "Стилей пока нет",
-			"no_templates_yet": "Шаблонов пока нет",
-			"pin_style": "Закрепить этот стиль",
-			"pinned": "Закреплён",
-			"reference_in_chat": "Ссылайтесь на него в переписке так:",
-			"rename": "Переименовать",
-			"save": "Сохранить",
-			"select_a_style": "Выберите стиль, чтобы посмотреть его.",
-			"select_a_template": "Выберите шаблон, чтобы посмотреть его.",
-			"style_preview": "Предпросмотр стиля",
-			"styles": "Стили",
-			"styles_tip": "Стиль задаёт визуальное настроение — цвета, типографику и ощущение вёрстки. Агент следует ему, собирая слайды.",
-			"templates": "Шаблоны",
-			"templates_tip": "Шаблон — это образец слайдов .pptx. Он задаёт цвета темы, шрифты и доступные макеты.",
-			"unpin_style": "Открепить этот стиль"
-		},
-		"manifest": {
-			"description": "Опиши нужную презентацию в чате и получи настоящий .pptx. Агент задаёт вопросы, пишет брифинг, структуру и арт-дирекцию, затем собирает каждый слайд и создаёт файл — а ты видишь, как каждый результат появляется в живом предпросмотре рядом с разговором. Слайды отрисовываются как анимированный SVG по мере сборки, поэтому презентация складывается у тебя на глазах, а не приходит скачанным файлом. Переиспользуемые стили и шаблоны .pptx позволяют одному и тому же содержимому выглядеть как три разные презентации.",
-			"display_name": "PPTX Maker",
-			"use_case_1": "Превращайте идею, URL или исходный текст в настоящую презентацию с живым предпросмотром слайдов и повторно используемыми визуальными стилями.",
-			"configuration_1": "При первом запуске установите закреплённую версию движка, при желании добавьте LibreOffice для расширенного предпросмотра, выберите каталог вывода и импортируйте нужные HTML-стили или шаблоны PPTX.",
-			"highlight_1": "Готовый .pptx собирается прямо в чате — режим спецификации всё аккуратно планирует, быстрый режим превращает URL или вставленный текст сразу в слайды",
-			"highlight_2": "Живой предпросмотр каждого результата: брифинг, структура, арт-дирекция, а затем слайды как анимированный SVG по мере сборки",
-			"highlight_3": "Стили задают внешний настрой, а шаблоны .pptx — структуру, поэтому одну презентацию можно переодеть, не переписывая содержимое",
-			"highlight_4": "Импортируй свой стиль в HTML или готовый шаблон .pptx — агент будет следовать его цветам, шрифтам и разметке",
-			"highlight_5": "Скачай готовый файл или скопируй путь к его папке, не покидая панель",
-			"highlight_6": "Использует публичный движок spec-driven-presentation-maker, загружаемый в версии, закреплённой по sha256; ставить руками ничего не нужно",
-			"page_label": "PPTX Maker"
-		},
-		"pptxMakerPage": {
-			"deck_output_directory": "Папка для готовых презентаций",
-			"deck_output_directory_tip": "Куда записываются готовые презентации. Агент читает и записывает презентации внутри этой папки.",
-			"decks": "Презентации",
-			"decks_tip": "Все презентации, созданные движком в папке вывода. Выберите одну, чтобы следить за её результатами.",
-			"engine_install_failed": "Не удалось установить движок презентаций.",
-			"engine_installing": "Установка движка презентаций… {{seconds}} с",
-			"engine_not_installed": "Движок презентаций ещё не установлен.",
-			"engine_requirements": "Загружает проверенную копию движка — ничего устанавливать не нужно. Зафиксировано на {{tag}}.",
-			"icon_packs_failed": "Не удалось установить наборы значков.",
-			"icon_packs_hint": "Они нужны агенту, чтобы собирать слайды. Скачиваются два бесплатных набора значков движка (около 40 МБ).",
-			"icon_packs_installing": "Устанавливаются наборы значков… {{seconds}} с",
-			"icon_packs_missing": "Наборы значков ещё не установлены.",
-			"install_engine": "Установить движок",
-			"install_icon_packs": "Установить наборы значков",
-			"loading": "Загрузка…",
-			"mode_spec": "Режим спецификации",
-			"mode_spec_hint": "Сначала интервью, затем брифинг, структура и арт-дирекция — и только потом слайды.",
-			"mode_style": "Мастерская стилей",
-			"mode_style_hint": "Соберите многоразовый стиль, который можно применить к любой следующей презентации.",
-			"mode_vibe": "Быстрый режим",
-			"mode_vibe_hint": "Вставьте ссылку или немного текста и сразу получите слайды.",
-			"no_decks_yet": "Презентаций пока нет",
-			"no_decks_yet_hint": "Начните одну выше, и агент запишет её здесь.",
-			"no_matching_decks": "Ни одна презентация не подходит под этот запрос",
-			"optional_deps_missing": "{{labels}} не установлен, поэтому миниатюры слайдов и предпросмотр PDF недоступны.",
-			"optional_deps_missing_with_hint": "{{labels}} не установлен, поэтому миниатюры слайдов и предпросмотр PDF недоступны. Установите его командой: {{command}}",
-			"reset": "Сбросить",
-			"retry_install": "Повторить установку",
-			"save": "Сохранить",
-			"saved": "Сохранено.",
-			"search_decks": "Поиск презентаций…",
-			"select_a_deck": "Выберите презентацию, чтобы открыть её.",
-			"slide_count_few": "{{count}} слайда",
-			"slide_count_many": "{{count}} слайдов",
-			"slide_count_one": "{{count}} слайд",
-			"slide_count_other": "{{count}} слайда",
-			"start_a_deck": "Начать презентацию",
-			"start_a_deck_tip": "Презентации создаются в переписке. Выберите режим — и приложение откроет сеанс с нужным агентом.",
-			"stat_decks": "Презентации",
-			"stat_finished": "Готовые файлы",
-			"stat_slides": "Слайды",
-			"stat_styles": "Стили",
-			"stat_templates": "Шаблоны",
-			"subtitle": "Опишите презентацию в переписке и смотрите, как из неё получается настоящий .pptx",
-			"title": "PPTX Maker",
-			"view_decks": "Презентации",
-			"view_library": "Библиотека",
-			"view_settings": "Настройки",
-			"view_styles": "Стили",
-			"view_templates": "Шаблоны"
-		},
-		"slidePreview": { "preview_unavailable": "Предпросмотр недоступен" }
-	} } },
+	ru: { apps: /* @__PURE__ */ JSON.parse("{\"pptxMaker\":{\"boardFrame\":{\"loading\":\"Загрузка предпросмотра…\",\"thumbnail\":\"Миниатюра стиля\"},\"deckViewer\":{\"copy_folder_path\":\"Скопировать путь к папке\",\"deck_not_found\":\"Презентация не найдена\",\"download_pptx\":\"Скачать .pptx\",\"folder_path_copied\":\"Путь к папке скопирован\",\"loading\":\"Загрузка…\",\"no_slides_yet\":\"Слайдов пока нет\",\"slides_appear_as_the_agent_composes_them\":\"Слайды появляются здесь по мере того, как агент их собирает.\",\"tab_art_direction\":\"Арт-дирекция\",\"tab_brief\":\"Брифинг\",\"tab_outline\":\"Структура\",\"tab_slides\":\"Слайды\",\"unavailable\":\"Не удалось прочитать этот результат.\"},\"libraryPanel\":{\"accepts_html\":\"Принимает документ стиля .html\",\"accepts_pptx\":\"Принимает файл .pptx\",\"built_in\":\"Встроенные\",\"cancel\":\"Отмена\",\"delete\":\"Удалить\",\"font_specimen\":\"Aa\",\"fonts\":\"Шрифты: {{fonts}}\",\"import_style\":\"Импортировать стиль\",\"import_template\":\"Импортировать шаблон\",\"layouts_few\":\"{{count}} макета\",\"layouts_many\":\"{{count}} макетов\",\"layouts_one\":\"{{count}} макет\",\"layouts_other\":\"{{count}} макета\",\"loading\":\"Загрузка…\",\"mine\":\"Ваши\",\"new_name\":\"Новое название\",\"no_styles_yet\":\"Стилей пока нет\",\"no_templates_yet\":\"Шаблонов пока нет\",\"pin_style\":\"Закрепить этот стиль\",\"pinned\":\"Закреплён\",\"reference_in_chat\":\"Ссылайтесь на него в переписке так:\",\"rename\":\"Переименовать\",\"save\":\"Сохранить\",\"select_a_style\":\"Выберите стиль, чтобы посмотреть его.\",\"select_a_template\":\"Выберите шаблон, чтобы посмотреть его.\",\"style_preview\":\"Предпросмотр стиля\",\"styles\":\"Стили\",\"styles_tip\":\"Стиль задаёт визуальное настроение — цвета, типографику и ощущение вёрстки. Агент следует ему, собирая слайды.\",\"templates\":\"Шаблоны\",\"templates_tip\":\"Шаблон — это образец слайдов .pptx. Он задаёт цвета темы, шрифты и доступные макеты.\",\"unpin_style\":\"Открепить этот стиль\"},\"manifest\":{\"description\":\"Опиши нужную презентацию в чате и получи настоящий .pptx. Агент задаёт вопросы, пишет брифинг, структуру и арт-дирекцию, затем собирает каждый слайд и создаёт файл — а ты видишь, как каждый результат появляется в живом предпросмотре рядом с разговором. Слайды отрисовываются как анимированный SVG по мере сборки, поэтому презентация складывается у тебя на глазах, а не приходит скачанным файлом. Переиспользуемые стили и шаблоны .pptx позволяют одному и тому же содержимому выглядеть как три разные презентации.\",\"display_name\":\"PPTX Maker\",\"use_case_1\":\"Превращайте идею, URL или исходный текст в настоящую презентацию с живым предпросмотром слайдов и повторно используемыми визуальными стилями.\",\"configuration_1\":\"При первом запуске установите закреплённую версию движка, при желании добавьте LibreOffice для расширенного предпросмотра, выберите каталог вывода и импортируйте нужные HTML-стили или шаблоны PPTX.\",\"highlight_1\":\"Готовый .pptx собирается прямо в чате — режим спецификации всё аккуратно планирует, быстрый режим превращает URL или вставленный текст сразу в слайды\",\"highlight_2\":\"Живой предпросмотр каждого результата: брифинг, структура, арт-дирекция, а затем слайды как анимированный SVG по мере сборки\",\"highlight_3\":\"Стили задают внешний настрой, а шаблоны .pptx — структуру, поэтому одну презентацию можно переодеть, не переписывая содержимое\",\"highlight_4\":\"Импортируй свой стиль в HTML или готовый шаблон .pptx — агент будет следовать его цветам, шрифтам и разметке\",\"highlight_5\":\"Скачай готовый файл или скопируй путь к его папке, не покидая панель\",\"highlight_6\":\"Использует публичный движок spec-driven-presentation-maker, загружаемый в версии, закреплённой по sha256; ставить руками ничего не нужно\",\"page_label\":\"PPTX Maker\"},\"pptxMakerPage\":{\"deck_output_directory\":\"Папка для готовых презентаций\",\"deck_output_directory_tip\":\"Куда записываются готовые презентации. Агент читает и записывает презентации внутри этой папки.\",\"decks\":\"Презентации\",\"decks_tip\":\"Все презентации, созданные движком в папке вывода. Выберите одну, чтобы следить за её результатами.\",\"loading\":\"Загрузка…\",\"mode_spec\":\"Режим спецификации\",\"mode_spec_hint\":\"Сначала интервью, затем брифинг, структура и арт-дирекция — и только потом слайды.\",\"mode_style\":\"Мастерская стилей\",\"mode_style_hint\":\"Соберите многоразовый стиль, который можно применить к любой следующей презентации.\",\"mode_vibe\":\"Быстрый режим\",\"mode_vibe_hint\":\"Вставьте ссылку или немного текста и сразу получите слайды.\",\"no_decks_yet\":\"Презентаций пока нет\",\"no_decks_yet_hint\":\"Начните одну выше, и агент запишет её здесь.\",\"no_matching_decks\":\"Ни одна презентация не подходит под этот запрос\",\"reset\":\"Сбросить\",\"save\":\"Сохранить\",\"saved\":\"Сохранено.\",\"search_decks\":\"Поиск презентаций…\",\"select_a_deck\":\"Выберите презентацию, чтобы открыть её.\",\"slide_count_few\":\"{{count}} слайда\",\"slide_count_many\":\"{{count}} слайдов\",\"slide_count_one\":\"{{count}} слайд\",\"slide_count_other\":\"{{count}} слайда\",\"start_a_deck\":\"Начать презентацию\",\"start_a_deck_tip\":\"Презентации создаются в переписке. Выберите режим — и приложение откроет сеанс с нужным агентом.\",\"stat_decks\":\"Презентации\",\"stat_finished\":\"Готовые файлы\",\"stat_slides\":\"Слайды\",\"stat_styles\":\"Стили\",\"stat_templates\":\"Шаблоны\",\"subtitle\":\"Опишите презентацию в переписке и смотрите, как из неё получается настоящий .pptx\",\"title\":\"PPTX Maker\",\"view_decks\":\"Презентации\",\"view_library\":\"Библиотека\",\"view_settings\":\"Настройки\",\"view_styles\":\"Стили\",\"view_templates\":\"Шаблоны\",\"soffice_path\":\"Путь к LibreOffice\",\"soffice_path_tip\":\"Нужен, только если PPTX Maker не находит LibreOffice сам: полный путь к его программе soffice, например D:\\\\LibreOffice\\\\program\\\\soffice.exe. После сохранения нажмите «Проверить снова» на карточке настройки.\",\"soffice_path_placeholder\":\"Определяется автоматически\",\"soffice_path_saved\":\"Сохранено. Нажмите «Проверить снова» на карточке настройки, чтобы использовать его.\"},\"setupCard\":{\"title\":\"Настроить PPTX Maker\",\"intro\":\"Один щелчок устанавливает всё, что нужно PPTX Maker: проверенную копию движка презентаций ({{tag}}), его инструмент миниатюр и два набора значков. Ничего не нужно устанавливать вручную.\",\"optional_title\":\"Для предпросмотра слайдов нужен LibreOffice\",\"optional_intro\":\"PPTX Maker готов. LibreOffice не обязателен: он рисует предпросмотр слайдов, а каждый .pptx собирается и без него.\",\"action_start\":\"Настроить PPTX Maker\",\"action_retry\":\"Повторить\",\"action_recheck\":\"Проверить снова\",\"action_running\":\"Идёт настройка…\",\"step_preflight\":\"Проверить этот компьютер\",\"step_engine\":\"Установить движок презентаций\",\"step_verify\":\"Проверить движок на примере презентации\",\"step_pdftoppm\":\"Подготовить миниатюры слайдов\",\"step_icons\":\"Установить наборы значков\",\"step_soffice\":\"Найти LibreOffice (необязательно)\",\"status_pending\":\"Ожидает\",\"status_running\":\"Выполняется… {{seconds}} с\",\"status_done\":\"Готово\",\"status_error\":\"Ошибка\",\"status_missing\":\"Не найден\",\"found_at\":\"Найден: {{path}}\",\"copy\":\"Копировать\",\"copied\":\"Скопировано\",\"command_label\":\"Команда установки\",\"hint_update_kirocrew\":\"Этот Kiro Crew слишком старый для этого шага. Обновите Kiro Crew, затем нажмите «Повторить».\",\"hint_sandbox\":\"PPTX Maker запускает движок только в песочнице Kiro Crew, а песочница здесь не запустилась. Устраните причину, указанную выше, затем нажмите «Повторить».\",\"hint_disk\":\"Освободите на этом диске не меньше {{need}}, затем нажмите «Повторить».\",\"hint_network\":\"Проверьте, что этот компьютер может связаться с codeload.github.com, pypi.org, d1.awsstatic.com и registry.npmjs.org, затем нажмите «Повторить».\",\"hint_uv_missing\":\"В установке Kiro Crew нет инструмента uv. Переустановите Kiro Crew, затем нажмите «Повторить».\",\"hint_retry\":\"Нажмите «Повторить». Если снова не получится, причина указана в сообщении выше.\",\"hint_rebuild\":\"Нажмите «Повторить»: PPTX Maker пересоберёт окружение движка и проверит его ещё раз.\",\"hint_in_use\":\"Эти файлы открыты в другой программе (просмотрщик изображений, антивирусная проверка или ещё работающий чат презентации). Закройте её, затем нажмите «Повторить».\",\"hint_soffice_broken\":\"Переустановите LibreOffice или укажите в настройках путь к рабочей копии, затем нажмите «Проверить снова».\",\"hint_soffice_command\":\"Установите его этой командой, затем нажмите «Проверить снова»:\",\"hint_soffice_admin\":\"Для установки нужен администратор этого компьютера. Попросите его выполнить эту команду, затем нажмите «Проверить снова». Если LibreOffice уже установлен в другом месте, укажите путь к нему в настройках.\",\"hint_soffice_download\":\"Скачайте LibreOffice с {{url}} и установите его, затем нажмите «Проверить снова». Если он установлен там, где PPTX Maker не ищет, укажите путь к нему в настройках.\"},\"slidePreview\":{\"preview_unavailable\":\"Предпросмотр недоступен\"}}}") },
 	"zh-CN": { apps: { "pptxMaker": {
 		"boardFrame": {
 			"loading": "正在加载预览……",
@@ -1281,16 +1255,6 @@ var CATALOGS = {
 			"deck_output_directory_tip": "完成的演示文稿写入的位置。代理在此文件夹内读写演示文稿。",
 			"decks": "演示文稿",
 			"decks_tip": "引擎在输出目录中生成的所有演示文稿。选择一个即可跟踪它的产出。",
-			"engine_install_failed": "无法安装演示引擎。",
-			"engine_installing": "正在安装演示引擎……{{seconds}} 秒",
-			"engine_not_installed": "演示引擎尚未安装。",
-			"engine_requirements": "自动下载并校验引擎副本，无需手动安装。版本锁定为 {{tag}}。",
-			"icon_packs_failed": "图标包安装失败。",
-			"icon_packs_hint": "代理需要它们来排版幻灯片。将下载引擎的两套免费图标（约 40 MB）。",
-			"icon_packs_installing": "正在安装图标包… {{seconds}} 秒",
-			"icon_packs_missing": "图标包尚未安装。",
-			"install_engine": "安装引擎",
-			"install_icon_packs": "安装图标包",
 			"loading": "正在加载……",
 			"mode_spec": "规格模式",
 			"mode_spec_hint": "先访谈，再依次产出简报、大纲和美术方向，然后才开始做幻灯片。",
@@ -1301,10 +1265,7 @@ var CATALOGS = {
 			"no_decks_yet": "还没有演示文稿",
 			"no_decks_yet_hint": "在上方开始一个，代理会把它写到这里。",
 			"no_matching_decks": "没有演示文稿符合该搜索",
-			"optional_deps_missing": "{{labels}} 未安装，因此幻灯片缩略图和 PDF 预览不可用。",
-			"optional_deps_missing_with_hint": "{{labels}} 未安装，因此幻灯片缩略图和 PDF 预览不可用。请使用以下命令安装：{{command}}",
 			"reset": "重置",
-			"retry_install": "重试安装",
 			"save": "保存",
 			"saved": "已保存。",
 			"search_decks": "搜索演示文稿……",
@@ -1323,7 +1284,48 @@ var CATALOGS = {
 			"view_library": "素材库",
 			"view_settings": "设置",
 			"view_styles": "风格",
-			"view_templates": "模板"
+			"view_templates": "模板",
+			"soffice_path": "LibreOffice 路径",
+			"soffice_path_tip": "仅当 PPTX Maker 自己找不到 LibreOffice 时才需要：填写其 soffice 程序的完整路径，例如 D:\\LibreOffice\\program\\soffice.exe。保存后，在设置卡片上选择“重新检查”。",
+			"soffice_path_placeholder": "自动查找",
+			"soffice_path_saved": "已保存。在设置卡片上选择“重新检查”即可使用。"
+		},
+		"setupCard": {
+			"title": "设置 PPTX Maker",
+			"intro": "一键安装 PPTX Maker 所需的一切：经过校验的演示文稿引擎副本（{{tag}}）、缩略图工具和两套图标。无需手动安装任何东西。",
+			"optional_title": "幻灯片预览需要 LibreOffice",
+			"optional_intro": "PPTX Maker 已就绪。LibreOffice 是可选的：它负责绘制幻灯片预览，没有它也能生成每个 .pptx。",
+			"action_start": "设置 PPTX Maker",
+			"action_retry": "重试",
+			"action_recheck": "重新检查",
+			"action_running": "正在设置…",
+			"step_preflight": "检查这台电脑",
+			"step_engine": "安装演示文稿引擎",
+			"step_verify": "用示例演示文稿测试引擎",
+			"step_pdftoppm": "准备幻灯片缩略图",
+			"step_icons": "安装图标包",
+			"step_soffice": "查找 LibreOffice（可选）",
+			"status_pending": "等待中",
+			"status_running": "进行中… {{seconds}} 秒",
+			"status_done": "完成",
+			"status_error": "失败",
+			"status_missing": "未找到",
+			"found_at": "位于 {{path}}",
+			"copy": "复制",
+			"copied": "已复制",
+			"command_label": "安装命令",
+			"hint_update_kirocrew": "这个 Kiro Crew 版本太旧，无法完成这一步。请更新 Kiro Crew，然后选择“重试”。",
+			"hint_sandbox": "PPTX Maker 只在 Kiro Crew 的沙箱里运行引擎，而沙箱在这里无法启动。请解决上面显示的原因，然后选择“重试”。",
+			"hint_disk": "请在那个磁盘上至少腾出 {{need}}，然后选择“重试”。",
+			"hint_network": "请确认这台电脑可以访问 codeload.github.com、pypi.org、d1.awsstatic.com 和 registry.npmjs.org，然后选择“重试”。",
+			"hint_uv_missing": "Kiro Crew 的安装缺少 uv 工具。请重新安装 Kiro Crew，然后选择“重试”。",
+			"hint_retry": "请选择“重试”。如果再次失败，上面的消息会说明原因。",
+			"hint_rebuild": "请选择“重试”：PPTX Maker 会重建引擎的运行环境并再次测试。",
+			"hint_in_use": "另一个程序正打开着这些文件（图片查看器、病毒扫描，或仍在运行的演示文稿对话）。请关闭它，然后选择“重试”。",
+			"hint_soffice_broken": "请重新安装 LibreOffice，或在“设置”中填写一个可用副本的路径，然后选择“重新检查”。",
+			"hint_soffice_command": "请用这条命令安装，然后选择“重新检查”：",
+			"hint_soffice_admin": "安装它需要这台电脑的管理员。请让管理员运行这条命令，然后选择“重新检查”。如果 LibreOffice 已安装在其他位置，请在“设置”中填写它的路径。",
+			"hint_soffice_download": "请从 {{url}} 下载并安装 LibreOffice，然后选择“重新检查”。如果它安装在 PPTX Maker 不会查找的位置，请在“设置”中填写它的路径。"
 		},
 		"slidePreview": { "preview_unavailable": "预览不可用" }
 	} } }
@@ -5059,6 +5061,223 @@ function LibraryPanel({ kind }) {
 		]
 	});
 }
+// src/SetupCard.tsx
+/**
+* SetupCard — the one-click setup, step by step.
+*
+* One button runs every install step on the backend (`POST /setup`): the checks,
+* the engine, its test build, the thumbnail tool, the icon packs and the search for
+* LibreOffice. The card lists each step with its state, and a failed step shows its
+* cause (the tool's own words), what to do about it, and a Retry that resumes at
+* that step. Nothing here runs a package manager: where the user has to install
+* something themselves (LibreOffice), the card shows the exact command with a copy
+* button and a Re-check.
+*
+* Shown until setup is done. Once it is, only a missing LibreOffice keeps a slim
+* version of the card, because decks are still made without it.
+*/
+/**
+* Step labels, keyed by step id. FULL literal keys, so the catalog checks can see
+* every one (a key assembled from parts exists nowhere in the source).
+*/
+var STEP_LABEL_KEY = {
+	preflight: "apps.pptxMaker.setupCard.step_preflight",
+	engine: "apps.pptxMaker.setupCard.step_engine",
+	verify: "apps.pptxMaker.setupCard.step_verify",
+	pdftoppm: "apps.pptxMaker.setupCard.step_pdftoppm",
+	icons: "apps.pptxMaker.setupCard.step_icons",
+	soffice: "apps.pptxMaker.setupCard.step_soffice"
+};
+/** What to do about a step, keyed by the backend's hint code. */
+var HINT_KEY = {
+	update_kirocrew: "apps.pptxMaker.setupCard.hint_update_kirocrew",
+	sandbox: "apps.pptxMaker.setupCard.hint_sandbox",
+	disk: "apps.pptxMaker.setupCard.hint_disk",
+	network: "apps.pptxMaker.setupCard.hint_network",
+	uv_missing: "apps.pptxMaker.setupCard.hint_uv_missing",
+	retry: "apps.pptxMaker.setupCard.hint_retry",
+	rebuild: "apps.pptxMaker.setupCard.hint_rebuild",
+	in_use: "apps.pptxMaker.setupCard.hint_in_use",
+	soffice_broken: "apps.pptxMaker.setupCard.hint_soffice_broken",
+	soffice_command: "apps.pptxMaker.setupCard.hint_soffice_command",
+	soffice_admin: "apps.pptxMaker.setupCard.hint_soffice_admin",
+	soffice_download: "apps.pptxMaker.setupCard.hint_soffice_download"
+};
+/** The queries a finished run changes: what the page gates on and lists. */
+var AFTER_SETUP = [
+	"engine",
+	"deps",
+	"assets",
+	"styles",
+	"templates",
+	"decks"
+];
+function hintText(hint) {
+	const key = HINT_KEY[hint.code];
+	return key ? i18nT(key, {
+		need: hint.need ?? "",
+		url: hint.url ?? ""
+	}) : "";
+}
+function StepIcon({ step }) {
+	if (step.state === "running") return /* @__PURE__ */ jsx(Loader2, { className: "lucide-inline text-accent animate-spin shrink-0" });
+	if (step.state === "done") return /* @__PURE__ */ jsx(CircleCheck, { className: "lucide-inline text-ok shrink-0" });
+	if (step.state === "error") return /* @__PURE__ */ jsx(CircleX, { className: "lucide-inline text-danger shrink-0" });
+	if (step.state === "missing") return /* @__PURE__ */ jsx(AlertTriangle, { className: "lucide-inline text-warn shrink-0" });
+	return /* @__PURE__ */ jsx(Circle, { className: "lucide-inline text-muted shrink-0" });
+}
+function stepStatus(step) {
+	switch (step.state) {
+		case "running": return i18nT("apps.pptxMaker.setupCard.status_running", { seconds: step.elapsed });
+		case "done": return i18nT("apps.pptxMaker.setupCard.status_done");
+		case "error": return i18nT("apps.pptxMaker.setupCard.status_error");
+		case "missing": return i18nT("apps.pptxMaker.setupCard.status_missing");
+		default: return i18nT("apps.pptxMaker.setupCard.status_pending");
+	}
+}
+/** A command the user runs themselves, with a copy button. */
+function CommandBlock({ command }) {
+	const [copied, setCopied] = useState(false);
+	const timer = useRef(null);
+	useEffect(() => () => {
+		if (timer.current) clearTimeout(timer.current);
+	}, []);
+	const copy = async () => {
+		try {
+			await navigator.clipboard.writeText(command);
+			setCopied(true);
+			if (timer.current) clearTimeout(timer.current);
+			timer.current = setTimeout(() => setCopied(false), 2e3);
+		} catch {}
+	};
+	return /* @__PURE__ */ jsxs("div", {
+		className: "mt-2 flex items-start gap-2 flex-wrap",
+		"data-testid": "setup-command",
+		children: [/* @__PURE__ */ jsx("code", {
+			className: "flex-1 min-w-[200px] text-[12px] font-mono bg-bg-elevated border border-border rounded-md px-2.5 py-1.5 break-all select-all",
+			"aria-label": i18nT("apps.pptxMaker.setupCard.command_label"),
+			children: command
+		}), /* @__PURE__ */ jsxs(Btn, {
+			onClick: () => void copy(),
+			children: [/* @__PURE__ */ jsx(Copy, { className: "lucide-inline" }), copied ? i18nT("apps.pptxMaker.setupCard.copied") : i18nT("apps.pptxMaker.setupCard.copy")]
+		})]
+	});
+}
+function StepRow({ step }) {
+	const label = i18nT(STEP_LABEL_KEY[step.id]);
+	const found = step.id === "soffice" && step.state === "done" ? String(step.detail.path ?? "") : "";
+	const advice = step.hint ? hintText(step.hint) : "";
+	const showCause = step.state === "error";
+	const showAdvice = (step.state === "error" || step.state === "missing") && Boolean(advice);
+	return /* @__PURE__ */ jsxs("li", {
+		className: "py-2 border-b border-border last:border-b-0",
+		"data-testid": `setup-step-${step.id}`,
+		children: [
+			/* @__PURE__ */ jsxs("div", {
+				className: "flex items-center gap-2.5",
+				children: [
+					/* @__PURE__ */ jsx(StepIcon, { step }),
+					/* @__PURE__ */ jsx("span", {
+						className: "flex-1 min-w-0 text-sm text-text",
+						children: label
+					}),
+					/* @__PURE__ */ jsx("span", {
+						className: "text-[12px] text-muted shrink-0",
+						children: stepStatus(step)
+					})
+				]
+			}),
+			found && /* @__PURE__ */ jsx("div", {
+				className: "pl-7 mt-0.5 text-[12px] text-muted font-mono truncate",
+				children: i18nT("apps.pptxMaker.setupCard.found_at", { path: found })
+			}),
+			(showCause || showAdvice) && /* @__PURE__ */ jsxs("div", {
+				className: "pl-7 mt-1.5",
+				children: [
+					showCause && step.error && /* @__PURE__ */ jsx(ErrorNotice, {
+						message: step.error,
+						messageClassName: "font-mono text-[12px]",
+						askAgent: true
+					}),
+					showAdvice && /* @__PURE__ */ jsx("div", {
+						className: "text-[12px] text-muted mt-1.5",
+						children: advice
+					}),
+					step.hint?.command && /* @__PURE__ */ jsx(CommandBlock, { command: step.hint.command })
+				]
+			})
+		]
+	});
+}
+function actionLabel(status, optionalOnly) {
+	if (optionalOnly) return i18nT("apps.pptxMaker.setupCard.action_recheck");
+	return status.steps.some((s) => s.state !== "pending") ? i18nT("apps.pptxMaker.setupCard.action_retry") : i18nT("apps.pptxMaker.setupCard.action_start");
+}
+function SetupCard() {
+	const queryClient = useQueryClient();
+	const { data, error } = useQuery({
+		queryKey: ["pptx-maker", "setup"],
+		queryFn: () => pptxMakerApi.setup(),
+		refetchInterval: (query) => query.state.data?.running ? POLL_PROVISION_MS : POLL_IDLE_MS
+	});
+	const start = useMutation({
+		mutationFn: () => pptxMakerApi.startSetup(),
+		onSuccess: () => queryClient.invalidateQueries({ queryKey: ["pptx-maker", "setup"] })
+	});
+	const wasRunning = useRef(false);
+	const running = Boolean(data?.running);
+	useEffect(() => {
+		if (wasRunning.current && !running) for (const key of AFTER_SETUP) queryClient.invalidateQueries({ queryKey: ["pptx-maker", key] });
+		wasRunning.current = running;
+	}, [running, queryClient]);
+	if (!data) return error ? /* @__PURE__ */ jsx(ErrorNotice, {
+		className: "mb-4",
+		message: error.message,
+		askAgent: true
+	}) : null;
+	const soffice = data.steps.find((s) => s.id === "soffice");
+	const sofficeOpen = soffice !== void 0 && (soffice.state === "missing" || soffice.state === "error");
+	if (data.ready && !sofficeOpen) return null;
+	const optionalOnly = data.ready;
+	const steps = optionalOnly && soffice ? [soffice] : data.steps;
+	const busy = running || start.isPending;
+	return /* @__PURE__ */ jsxs(Card, {
+		className: "mb-4 animate-rise",
+		"data-testid": "pptx-setup",
+		children: [
+			/* @__PURE__ */ jsxs("div", {
+				className: "flex items-start gap-3 flex-wrap",
+				children: [
+					/* @__PURE__ */ jsx(Wrench, { className: "lucide-inline text-accent shrink-0 mt-0.5" }),
+					/* @__PURE__ */ jsxs("div", {
+						className: "flex-1 min-w-[240px]",
+						children: [/* @__PURE__ */ jsx("div", {
+							className: "text-sm text-text font-medium",
+							children: optionalOnly ? i18nT("apps.pptxMaker.setupCard.optional_title") : i18nT("apps.pptxMaker.setupCard.title")
+						}), /* @__PURE__ */ jsx("div", {
+							className: "text-[12px] text-muted mt-1",
+							children: optionalOnly ? i18nT("apps.pptxMaker.setupCard.optional_intro") : i18nT("apps.pptxMaker.setupCard.intro", { tag: data.engineTag })
+						})]
+					}),
+					/* @__PURE__ */ jsxs(SendBtn, {
+						onClick: () => start.mutate(),
+						disabled: busy,
+						children: [busy ? /* @__PURE__ */ jsx(Loader2, { className: "lucide-inline animate-spin" }) : /* @__PURE__ */ jsx(RotateCw, { className: "lucide-inline" }), busy ? i18nT("apps.pptxMaker.setupCard.action_running") : actionLabel(data, optionalOnly)]
+					})
+				]
+			}),
+			/* @__PURE__ */ jsx("ul", {
+				className: "mt-3 ml-1",
+				children: steps.map((step) => /* @__PURE__ */ jsx(StepRow, { step }, step.id))
+			}),
+			start.isError && /* @__PURE__ */ jsx(ErrorNotice, {
+				className: "mt-2",
+				message: start.error.message,
+				askAgent: true
+			})
+		]
+	});
+}
 // src/PptxMakerPage.tsx
 /**
 * PptxMakerPage — the PPTX Maker studio.
@@ -5072,7 +5291,7 @@ function LibraryPanel({ kind }) {
 *   a deck being built is watched: the viewer follows whichever deliverable the
 *   agent just wrote.
 * - **Library** — styles and .pptx templates (import, rename, pin, delete).
-* - **Settings** — the deck output directory.
+* - **Settings** — the deck output directory and, when it cannot be found, LibreOffice.
 *
 * Deck GENERATION happens in chat, not here: the app ships four agents
 * (`pptx-maker-spec`, `pptx-maker-vibe`, `pptx-maker-composer`, `pptx-maker-style`) and the page links
@@ -5125,147 +5344,11 @@ var CHAT_AGENTS = [
 	"pptx-maker-vibe",
 	"pptx-maker-style"
 ];
-/** Banner shown until the presentation engine has been provisioned. */
-function EngineBanner() {
-	const queryClient = useQueryClient();
-	const { data } = useQuery({
-		queryKey: ["pptx-maker", "engine"],
-		queryFn: () => pptxMakerApi.engine(),
-		refetchInterval: (query) => query.state.data?.provision.state === "running" ? POLL_PROVISION_MS : POLL_IDLE_MS
-	});
-	const provisionMutation = useMutation({
-		mutationFn: () => pptxMakerApi.provisionEngine(),
-		onSuccess: () => queryClient.invalidateQueries({ queryKey: ["pptx-maker", "engine"] })
-	});
-	if (!data || data.ready) return null;
-	const running = data.provision.state === "running";
-	const failed = data.provision.state === "error";
-	const lastLine = data.provision.log.split("\n").filter(Boolean).pop() ?? "";
-	const cause = failed ? data.provision.error ?? "" : "";
-	return /* @__PURE__ */ jsx(Card, {
-		className: "mb-4 animate-rise",
-		children: /* @__PURE__ */ jsxs("div", {
-			className: "flex items-start gap-3 flex-wrap",
-			children: [
-				running ? /* @__PURE__ */ jsx(Loader2, { className: "lucide-inline text-accent animate-spin shrink-0" }) : /* @__PURE__ */ jsx(AlertTriangle, { className: "lucide-inline text-warn shrink-0" }),
-				/* @__PURE__ */ jsxs("div", {
-					className: "flex-1 min-w-[240px]",
-					children: [
-						/* @__PURE__ */ jsx("div", {
-							className: "text-sm text-text",
-							children: running ? i18nT("apps.pptxMaker.pptxMakerPage.engine_installing", { seconds: data.provision.elapsed }) : failed ? i18nT("apps.pptxMaker.pptxMakerPage.engine_install_failed") : i18nT("apps.pptxMaker.pptxMakerPage.engine_not_installed")
-						}),
-						/* @__PURE__ */ jsx("div", {
-							className: "text-[12px] text-muted mt-1",
-							children: i18nT("apps.pptxMaker.pptxMakerPage.engine_requirements", { tag: data.pinnedTag })
-						}),
-						cause ? /* @__PURE__ */ jsx(ErrorNotice, {
-							className: "mt-1",
-							message: cause,
-							messageClassName: "font-mono",
-							askAgent: true
-						}) : lastLine && /* @__PURE__ */ jsx("div", {
-							className: "text-[12px] text-muted font-mono mt-1 truncate",
-							children: lastLine
-						})
-					]
-				}),
-				!running && /* @__PURE__ */ jsxs(SendBtn, {
-					onClick: () => provisionMutation.mutate(),
-					children: [/* @__PURE__ */ jsx(Download, { className: "lucide-inline" }), failed ? i18nT("apps.pptxMaker.pptxMakerPage.retry_install") : i18nT("apps.pptxMaker.pptxMakerPage.install_engine")]
-				})
-			]
-		})
-	});
-}
-/**
-* The engine's icon packs, offered once the engine is ready and they are not.
-*
-* The engine refuses to compose a slide without them: its asset search exits
-* the MCP server when no pack is installed, which the agent reports as its tool
-* going offline. The built-in served the download (`POST /assets/provision`)
-* but no page offered it, so a deck stopped at its outline.
-*/
-function IconPacksNote() {
-	const queryClient = useQueryClient();
-	const engine = useQuery({
-		queryKey: ["pptx-maker", "engine"],
-		queryFn: () => pptxMakerApi.engine(),
-		refetchInterval: POLL_IDLE_MS
-	});
-	const ready = Boolean(engine.data?.ready);
-	const { data } = useQuery({
-		queryKey: ["pptx-maker", "assets"],
-		queryFn: () => pptxMakerApi.assets(),
-		enabled: ready,
-		refetchInterval: (query) => query.state.data?.state === "running" ? POLL_PROVISION_MS : POLL_IDLE_MS
-	});
-	const provisionMutation = useMutation({
-		mutationFn: () => pptxMakerApi.provisionAssets(),
-		onSuccess: () => queryClient.invalidateQueries({ queryKey: ["pptx-maker", "assets"] })
-	});
-	if (!ready || !data || data.ready) return null;
-	const running = data.state === "running";
-	const failed = data.state === "error";
-	return /* @__PURE__ */ jsx(Card, {
-		className: "mb-4 animate-rise",
-		"data-testid": "pptx-icon-packs",
-		children: /* @__PURE__ */ jsxs("div", {
-			className: "flex items-start gap-3 flex-wrap",
-			children: [
-				running ? /* @__PURE__ */ jsx(Loader2, { className: "lucide-inline text-accent animate-spin shrink-0" }) : /* @__PURE__ */ jsx(AlertTriangle, { className: "lucide-inline text-warn shrink-0" }),
-				/* @__PURE__ */ jsxs("div", {
-					className: "flex-1 min-w-[240px]",
-					children: [/* @__PURE__ */ jsx("div", {
-						className: "text-sm text-text",
-						children: running ? i18nT("apps.pptxMaker.pptxMakerPage.icon_packs_installing", { seconds: data.elapsed }) : failed ? i18nT("apps.pptxMaker.pptxMakerPage.icon_packs_failed") : i18nT("apps.pptxMaker.pptxMakerPage.icon_packs_missing")
-					}), /* @__PURE__ */ jsx("div", {
-						className: "text-[12px] text-muted mt-1",
-						children: i18nT("apps.pptxMaker.pptxMakerPage.icon_packs_hint")
-					})]
-				}),
-				!running && /* @__PURE__ */ jsxs(SendBtn, {
-					onClick: () => provisionMutation.mutate(),
-					disabled: provisionMutation.isPending,
-					children: [/* @__PURE__ */ jsx(Download, { className: "lucide-inline" }), i18nT("apps.pptxMaker.pptxMakerPage.install_icon_packs")]
-				})
-			]
-		})
-	});
-}
-/**
-* Non-blocking note about the optional preview binaries still missing.
-*
-* Shows the install command for each one, because the previous copy named the
-* missing tool and stopped there — leaving the user with a warning and no next
-* step. `pdftoppm` no longer appears here at all on a provisioned install (the
-* app ships its own), so in practice this is the LibreOffice note.
-*/
-function DepsNote() {
-	const { data } = useQuery({
-		queryKey: ["pptx-maker", "deps"],
-		queryFn: () => pptxMakerApi.deps(),
-		refetchInterval: POLL_IDLE_MS
-	});
-	if (!data || data.missing.length === 0) return null;
-	const labels = data.missing.map((key) => data.labels[key] ?? key).join(" / ");
-	const hints = data.missing.map((key) => data.hints?.[key]).filter(Boolean);
-	const text = hints.length ? i18nT("apps.pptxMaker.pptxMakerPage.optional_deps_missing_with_hint", {
-		labels,
-		command: hints.join(" / ")
-	}) : i18nT("apps.pptxMaker.pptxMakerPage.optional_deps_missing", { labels });
-	return /* @__PURE__ */ jsxs("div", {
-		className: "mb-4 text-[12px] text-muted flex items-start gap-2",
-		children: [/* @__PURE__ */ jsx(AlertTriangle, { className: "lucide-inline text-warn shrink-0" }), /* @__PURE__ */ jsx("span", {
-			className: "min-w-0",
-			children: text
-		})]
-	});
-}
-/** The deck output directory. */
+/** The deck output directory, and where LibreOffice is when it cannot be found. */
 function SettingsView() {
 	const queryClient = useQueryClient();
 	const [draft, setDraft] = useState(null);
+	const [sofficeDraft, setSofficeDraft] = useState(null);
 	const { data, isLoading } = useQuery({
 		queryKey: ["pptx-maker", "config"],
 		queryFn: () => pptxMakerApi.config()
@@ -5278,48 +5361,95 @@ function SettingsView() {
 			queryClient.invalidateQueries({ queryKey: ["pptx-maker", "decks"] });
 		}
 	});
+	const sofficeMutation = useMutation({
+		mutationFn: (value) => pptxMakerApi.setSofficePath(value),
+		onSuccess: () => {
+			setSofficeDraft(null);
+			queryClient.invalidateQueries({ queryKey: ["pptx-maker", "config"] });
+		}
+	});
 	if (isLoading || !data) return /* @__PURE__ */ jsx(Card, { children: /* @__PURE__ */ jsx("div", {
 		className: "text-sm text-muted",
 		children: i18nT("apps.pptxMaker.pptxMakerPage.loading")
 	}) });
 	const value = draft ?? data.deckRoot;
-	return /* @__PURE__ */ jsxs(Card, { children: [
+	const savedSoffice = data.sofficePath ?? "";
+	const sofficeValue = sofficeDraft ?? savedSoffice;
+	return /* @__PURE__ */ jsxs(Fragment, { children: [/* @__PURE__ */ jsxs(Card, {
+		className: "mb-4",
+		children: [
+			/* @__PURE__ */ jsxs(CardTitle, { children: [
+				i18nT("apps.pptxMaker.pptxMakerPage.deck_output_directory"),
+				" ",
+				/* @__PURE__ */ jsx(InfoTip, { text: i18nT("apps.pptxMaker.pptxMakerPage.deck_output_directory_tip") })
+			] }),
+			/* @__PURE__ */ jsxs("div", {
+				className: "flex items-center gap-2 flex-wrap max-w-2xl",
+				children: [
+					/* @__PURE__ */ jsx(Input, {
+						value,
+						"aria-label": i18nT("apps.pptxMaker.pptxMakerPage.deck_output_directory"),
+						placeholder: data.default,
+						onChange: (event) => setDraft(event.target.value),
+						className: "flex-1 min-w-[220px]"
+					}),
+					/* @__PURE__ */ jsx(SendBtn, {
+						onClick: () => saveMutation.mutate(value.trim()),
+						disabled: saveMutation.isPending || !value.trim() || value === data.deckRoot,
+						children: i18nT("apps.pptxMaker.pptxMakerPage.save")
+					}),
+					draft !== null && /* @__PURE__ */ jsx(Btn, {
+						onClick: () => setDraft(null),
+						children: i18nT("apps.pptxMaker.pptxMakerPage.reset")
+					})
+				]
+			}),
+			saveMutation.isError && /* @__PURE__ */ jsx(ErrorNotice, {
+				className: "mt-3",
+				message: saveMutation.error.message,
+				askAgent: draft === null
+			}),
+			saveMutation.isSuccess && /* @__PURE__ */ jsx("div", {
+				className: "mt-3 text-[13px] text-ok",
+				children: i18nT("apps.pptxMaker.pptxMakerPage.saved")
+			})
+		]
+	}), /* @__PURE__ */ jsxs(Card, { children: [
 		/* @__PURE__ */ jsxs(CardTitle, { children: [
-			i18nT("apps.pptxMaker.pptxMakerPage.deck_output_directory"),
+			i18nT("apps.pptxMaker.pptxMakerPage.soffice_path"),
 			" ",
-			/* @__PURE__ */ jsx(InfoTip, { text: i18nT("apps.pptxMaker.pptxMakerPage.deck_output_directory_tip") })
+			/* @__PURE__ */ jsx(InfoTip, { text: i18nT("apps.pptxMaker.pptxMakerPage.soffice_path_tip") })
 		] }),
 		/* @__PURE__ */ jsxs("div", {
 			className: "flex items-center gap-2 flex-wrap max-w-2xl",
 			children: [
 				/* @__PURE__ */ jsx(Input, {
-					value,
-					"aria-label": i18nT("apps.pptxMaker.pptxMakerPage.deck_output_directory"),
-					placeholder: data.default,
-					onChange: (event) => setDraft(event.target.value),
+					value: sofficeValue,
+					"aria-label": i18nT("apps.pptxMaker.pptxMakerPage.soffice_path"),
+					placeholder: i18nT("apps.pptxMaker.pptxMakerPage.soffice_path_placeholder"),
+					onChange: (event) => setSofficeDraft(event.target.value),
 					className: "flex-1 min-w-[220px]"
 				}),
 				/* @__PURE__ */ jsx(SendBtn, {
-					onClick: () => saveMutation.mutate(value.trim()),
-					disabled: saveMutation.isPending || !value.trim() || value === data.deckRoot,
+					onClick: () => sofficeMutation.mutate(sofficeValue.trim()),
+					disabled: sofficeMutation.isPending || sofficeValue.trim() === savedSoffice,
 					children: i18nT("apps.pptxMaker.pptxMakerPage.save")
 				}),
-				draft !== null && /* @__PURE__ */ jsx(Btn, {
-					onClick: () => setDraft(null),
+				sofficeDraft !== null && /* @__PURE__ */ jsx(Btn, {
+					onClick: () => setSofficeDraft(null),
 					children: i18nT("apps.pptxMaker.pptxMakerPage.reset")
 				})
 			]
 		}),
-		saveMutation.isError && /* @__PURE__ */ jsx(ErrorNotice, {
+		sofficeMutation.isError && /* @__PURE__ */ jsx(ErrorNotice, {
 			className: "mt-3",
-			message: saveMutation.error.message,
-			askAgent: draft === null
+			message: sofficeMutation.error.message
 		}),
-		saveMutation.isSuccess && /* @__PURE__ */ jsx("div", {
+		sofficeMutation.isSuccess && /* @__PURE__ */ jsx("div", {
 			className: "mt-3 text-[13px] text-ok",
-			children: i18nT("apps.pptxMaker.pptxMakerPage.saved")
+			children: i18nT("apps.pptxMaker.pptxMakerPage.soffice_path_saved")
 		})
-	] });
+	] })] });
 }
 function PptxMakerPage() {
 	const { openChat } = useChatLauncher();
@@ -5344,7 +5474,7 @@ function PptxMakerPage() {
 	const engineQuery = useQuery({
 		queryKey: ["pptx-maker", "engine"],
 		queryFn: () => pptxMakerApi.engine(),
-		refetchInterval: (query) => query.state.data?.provision.state === "running" ? POLL_PROVISION_MS : POLL_IDLE_MS
+		refetchInterval: POLL_IDLE_MS
 	});
 	const engineReady = engineQuery.data?.ready ?? false;
 	const filtered = useMemo(() => filterDecks(decks, query), [decks, query]);
@@ -5382,9 +5512,7 @@ function PptxMakerPage() {
 	}), /* @__PURE__ */ jsxs("div", {
 		className: "px-4 md:px-6 pb-8 overflow-y-auto flex-1 min-h-0",
 		children: [
-			/* @__PURE__ */ jsx(EngineBanner, {}),
-			/* @__PURE__ */ jsx(IconPacksNote, {}),
-			/* @__PURE__ */ jsx(DepsNote, {}),
+			/* @__PURE__ */ jsx(SetupCard, {}),
 			/* @__PURE__ */ jsxs("div", {
 				className: "grid gap-3.5 grid-cols-[repeat(auto-fit,minmax(150px,1fr))] mb-6",
 				children: [

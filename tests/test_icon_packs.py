@@ -106,8 +106,11 @@ def _material_tgz(path: Path) -> Path:
 
 class TestTheEnginesScripts:
     def test_the_fixtures_are_the_pinned_engines_scripts(self) -> None:
+        # Compared with LF line endings: a Windows checkout may write CRLF, and the
+        # tree cannot carry a `.gitattributes` (adoption refuses one at the root).
         for name, digest in _FIXTURE_DIGESTS.items():
-            assert hashlib.sha256((FIXTURE_SCRIPTS / name).read_bytes()).hexdigest() == digest
+            data = (FIXTURE_SCRIPTS / name).read_bytes().replace(b"\r\n", b"\n")
+            assert hashlib.sha256(data).hexdigest() == digest
 
     def test_the_aws_pack_is_built_by_the_engines_script_from_the_local_zip(
         self, engine_tree: Path, tmp_path: Path, fake_host
