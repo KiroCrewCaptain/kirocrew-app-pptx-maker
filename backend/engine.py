@@ -28,17 +28,17 @@ cross the boundary are ``argv`` entries the caller has already contained through
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
 import shutil
 import subprocess
-import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 
 from . import _compat as platform_compat
-from . import engine_source, paths
+from . import engine_source, paths, setup_state
 from ._host import run_sandboxed, template_host_path
 
 #: ``kiro_crew.subprocess_utf8.UTF8_TEXT``: decode a child's output as UTF-8 and
@@ -85,7 +85,8 @@ _SOFFICE_WINDOWS_DIRS: tuple[str, ...] = (
     r"C:\Program Files (x86)\LibreOffice\program",
 )
 
-# Icon asset packs the engine can download with its own bundled scripts. Run
+# Icon asset packs the engine builds with its own bundled scripts (see
+# :mod:`.icon_packs`, which feeds each one a verified local archive). Installed
 # once per engine version into the engine's user config dir, so the packs
 # survive an app update (which replaces the vendored checkout).
 ICON_SOURCES: tuple[tuple[str, str], ...] = (
@@ -93,7 +94,6 @@ ICON_SOURCES: tuple[tuple[str, str], ...] = (
     ("material", "download_material_icons.py"),
 )
 ICON_MARKER_FILENAME = ".pptx-maker-provisioned.json"
-ICON_DOWNLOAD_TIMEOUT = 600
 
 # Cap on captured subprocess log text handed to the UI.
 LOG_TAIL_CHARS = 4000
@@ -186,24 +186,6 @@ class EngineResult:
             return None
 
 
-@dataclass
-class ProvisionState:
-    """Progress of a background provisioning job (the engine or its icon packs).
-
-    ``state`` is one of ``idle`` / ``running`` / ``done`` / ``error``. The ``error``
-    field holds the cause of a failed engine run.
-    """
-
-    state: str = "idle"
-    log: str = ""
-    error: str = ""
-    started: float = 0.0
-    per_source: dict[str, str] = field(default_factory=dict)
-
-    def elapsed(self) -> int:
-        return int(time.time() - self.started) if self.started else 0
-
-
 def _spawn(argv: list[str], *, cwd: str, timeout: int) -> EngineResult:
     """Run *argv* to completion under the shared sandbox + resource ceiling.
 
@@ -261,11 +243,49 @@ def _spawn(argv: list[str], *, cwd: str, timeout: int) -> EngineResult:
     )
 
 
+def venv_fingerprint(root: Path) -> str | None:
+    """What the verify step vouched for, or ``None`` when the venv cannot be the same one.
+
+    The engine's pin (commit and ``uv.lock`` digest) and the venv's own
+    ``pyvenv.cfg``, which names the base interpreter the venv runs on. ``None`` when
+    there is no venv, or when that base interpreter's directory is gone: a desktop
+    update or a moved app bundle leaves a venv whose files all exist and none of
+    which can start, which a file-existence check reads as ready.
+
+    Filesystem reads only, so the status poll can afford it.
+    """
+    cfg = root / "mcp-local" / ".venv" / "pyvenv.cfg"
+    try:
+        text = cfg.read_bytes()
+    except OSError:
+        return None
+    if not paths.venv_python(root).is_file():
+        return None
+    home = ""
+    for line in text.decode("utf-8", errors="replace").splitlines():
+        key, sep, value = line.partition("=")
+        if sep and key.strip().lower() == "home":
+            home = value.strip()
+            break
+    if not home or not os.path.isdir(home):
+        return None
+    digest = hashlib.sha256()
+    for part in (engine_source.ENGINE_COMMIT, engine_source.ENGINE_LOCK_SHA256):
+        digest.update(part.encode("ascii"))
+        digest.update(b"\0")
+    digest.update(text)
+    return digest.hexdigest()
+
+
 def engine_status() -> dict:
     """Whether the vendored engine is ready — filesystem probes only.
 
-    Drives the provisioning banner, so it must answer while the engine is only
+    Drives the setup card, so it must answer while the engine is only
     half-installed rather than raising.
+
+    ``ready`` needs more than the files: the setup's verify step must have built a
+    sample deck with THIS venv (:func:`venv_fingerprint`), so a venv whose base
+    interpreter moved, or one that never imported the engine, reads as not ready.
 
     The ``clone`` key predates the switch from ``git clone`` to a digest-pinned
     tarball and is kept as the wire name the dashboard already reads; what it now
@@ -277,7 +297,14 @@ def engine_status() -> dict:
     root = paths.engine_root()
     source = engine_source.is_installed(root)
     venv = paths.engine_python().is_file()
-    return {"ready": source and venv, "clone": source, "venv": venv}
+    fingerprint = venv_fingerprint(root) if source and venv else None
+    verified = fingerprint is not None and fingerprint == setup_state.verified_fingerprint()
+    return {
+        "ready": source and venv and verified,
+        "clone": source,
+        "venv": venv,
+        "verified": verified,
+    }
 
 
 def run_engine_snippet(
@@ -406,34 +433,23 @@ def soffice_install_dir() -> str | None:
     return os.path.dirname(found) or None
 
 
-def optional_dep_path(name: str) -> str | None:
-    """Absolute path to *name*, preferring the user's OWN install over the managed one.
-
-    ``PATH`` is consulted first so a real system LibreOffice/poppler always wins —
-    the same precedence Papyrus gives a
-    user's own TeX distribution over the managed Tectonic. The tool's fixed install
-    root (:data:`_SOFFICE_WINDOWS_DIRS`) is consulted second, so an install whose
-    installer does not extend ``PATH`` still counts as the user's own rather than
-    reading as absent. The app-managed directory is only a fallback for a host that
-    has none of the three.
-
-    That order is what keeps ``/deps`` truthful: resolving a system install through
-    the managed probe would report LibreOffice as installed BY Kiro Crew, which the UI
-    renders as a claim about the host that this app never made.
+def host_dep_path(name: str) -> str | None:
+    """Absolute path to the user's OWN *name*, where the engine's MCP server looks first.
 
     On a Kiro Crew that says what it renders (App Kit level 18 or later), the
-    engine's MCP server runs with that ``{HOST_PATH}`` (:func:`.provision.host_path`),
-    then the managed directory. Those directories are searched instead, in the same
-    order, so ``/deps`` reports a tool present exactly when that server can run it.
-    The gateway adds LibreOffice's fixed Windows install root there when its own
-    ``PATH`` misses it, so the second step above is part of the first then.
+    engine's MCP server runs with that ``{HOST_PATH}`` (:func:`.provision.host_path`)
+    ahead of the managed directory, so those directories are searched, in order. The
+    gateway adds LibreOffice's fixed Windows install root there when its own
+    ``PATH`` misses it.
 
-    Returns ``None`` when the tool is available from no source.
+    On an older Kiro Crew, its own ``PATH`` and then the tool's fixed install root
+    (:data:`_SOFFICE_WINDOWS_DIRS`), which is what it renders.
+
+    The app-managed directory is never searched here: see :func:`optional_dep_path`.
     """
     rendered = template_host_path()
     if rendered is not None:
-        directories = [d for d in rendered.split(os.pathsep) if d]
-        for directory in [*directories, str(paths.preview_tools_bin())]:
+        for directory in [d for d in rendered.split(os.pathsep) if d]:
             found = _which_within(name, directory)
             if found:
                 return found
@@ -441,9 +457,28 @@ def optional_dep_path(name: str) -> str | None:
     found = shutil.which(name)
     if found:
         return found
-    system = _soffice_system_install_path() if name == "soffice" else None
-    if system:
-        return system
+    return _soffice_system_install_path() if name == "soffice" else None
+
+
+def optional_dep_path(name: str) -> str | None:
+    """Absolute path to *name*, preferring the user's OWN install over the managed one.
+
+    :func:`host_dep_path` first, so a real system LibreOffice/poppler always wins —
+    the same precedence Papyrus gives a user's own TeX distribution over the managed
+    Tectonic, and the order the engine's MCP server searches its ``PATH`` in. The
+    app-managed directory is only a fallback: the ``pdftoppm`` launcher, and the
+    ``soffice`` launcher the setup writes for a LibreOffice installed where that
+    ``PATH`` cannot see it.
+
+    That order is what keeps ``/deps`` truthful: resolving a system install through
+    the managed probe would report LibreOffice as installed BY Kiro Crew, which the UI
+    renders as a claim about the host that this app never made.
+
+    Returns ``None`` when the tool is available from no source.
+    """
+    found = host_dep_path(name)
+    if found:
+        return found
     # `_which_within` rather than a bare `shutil.which(path=…)`: the managed result is
     # EXECUTED, and on a default Windows host that call would answer with a binary
     # planted in the process's working directory before it ever looked here.
@@ -516,24 +551,3 @@ def scan_new_templates() -> list[str]:
 def icon_script_path(script: str) -> Path:
     """Path to one of the engine's bundled icon-download scripts."""
     return paths.engine_skill_dir() / "scripts" / script
-
-
-def icon_vendor_output(source: str) -> Path:
-    """Where an icon script writes its output inside the engine checkout."""
-    return paths.engine_skill_dir() / "assets" / source
-
-
-def run_icon_script(source: str, script: str) -> EngineResult:
-    """Run one bundled icon-download script in the engine venv.
-
-    BLOCKING — call through ``off_loop``.
-    """
-    python = paths.engine_python()
-    script_path = icon_script_path(script)
-    if not python.is_file() or not script_path.is_file():
-        return EngineResult(returncode=1, stderr=f"[{source}] script or venv missing")
-    return _spawn(
-        [str(python), str(script_path)],
-        cwd=str(script_path.parent),
-        timeout=ICON_DOWNLOAD_TIMEOUT,
-    )

@@ -756,7 +756,7 @@ class TestRenderAgents:
         """The built-in rendered its agents into its install dir. For an installed
         app that dir IS this checkout: rendered files there would carry an
         executable `{UV_BIN}` the agent can rewrite, and dirty the tree an update
-        verifies. Provisioning installs the preview tool and writes nothing here."""
+        verifies. Provisioning writes nothing here."""
 
         def _snapshot() -> dict[str, bytes]:
             return {
@@ -767,22 +767,16 @@ class TestRenderAgents:
             }
 
         before = _snapshot()
-        calls: list[str] = []
         with (
             mock.patch.object(provision, "resolve_uv", return_value="/opt/uv"),
             mock.patch.object(provision, "_ensure_engine", return_value=True),
             mock.patch.object(provision, "_venv_ready", return_value=True),
             mock.patch.object(provision, "_seed_deck_root", side_effect=lambda *a, **k: None),
             mock.patch.object(provision, "_current_tag", return_value="v0"),
-            mock.patch(
-                "backend.preview_tools.install_pdftoppm",
-                side_effect=lambda: (calls.append("install_tool"), (True, "ready"))[1],
-            ),
             mock.patch("backend.engine.scan_new_templates", return_value=[]),
         ):
-            outcome = provision.provision()
+            outcome = provision.provision_engine()
         assert outcome.ok, outcome.log
-        assert calls == ["install_tool"]
         assert _snapshot() == before
 
 
@@ -856,7 +850,7 @@ class TestProvision:
             mock.patch.object(provision, "resolve_uv", return_value=None),
             mock.patch.object(provision, "_ensure_engine") as fetch,
         ):
-            outcome = provision.provision()
+            outcome = provision.provision_engine()
         assert outcome.ok is False
         assert "`uv` could not be found" in outcome.log
         assert not fetch.called, "a missing uv must stop before fetching the engine"
@@ -865,7 +859,7 @@ class TestProvision:
         """`git` is not used any more; a message naming it would send the user
         off to install something this app does not need."""
         with mock.patch.object(provision, "resolve_uv", return_value=None):
-            outcome = provision.provision()
+            outcome = provision.provision_engine()
         assert "git" not in outcome.log
 
     def test_the_resolved_uv_is_threaded_into_the_build(self):
@@ -876,7 +870,7 @@ class TestProvision:
             mock.patch.object(provision, "_ensure_engine", return_value=True) as fetch,
             mock.patch.object(provision, "_ensure_venv", return_value=False) as venv,
         ):
-            provision.provision()
+            provision.provision_engine()
         assert fetch.call_args.args[2] == "/opt/kirocrew/uv"
         assert venv.call_args.args[2] == "/opt/kirocrew/uv"
 
@@ -887,20 +881,62 @@ class TestProvision:
             mock.patch.object(provision, "_ensure_engine", return_value=False),
             mock.patch.object(provision, "_ensure_venv") as venv,
         ):
-            outcome = provision.provision()
+            outcome = provision.provision_engine()
         assert outcome.ok is False
         assert not venv.called
 
-    def test_a_failed_venv_build_installs_no_preview_tool(self):
+    def test_a_failed_venv_build_fails_the_engine_step(self):
         with (
             mock.patch.object(provision, "resolve_uv", return_value="/x/uv"),
             mock.patch.object(provision, "_ensure_engine", return_value=True),
             mock.patch.object(provision, "_ensure_venv", return_value=False),
-            mock.patch("backend.preview_tools.install_pdftoppm") as install,
+            mock.patch.object(provision, "_seed_deck_root") as seed,
         ):
-            outcome = provision.provision()
+            outcome = provision.provision_engine()
         assert outcome.ok is False
-        assert not install.called
+        assert not seed.called
+
+    def test_an_installed_engine_with_a_working_venv_is_not_rebuilt(self):
+        with (
+            mock.patch.object(provision, "resolve_uv", return_value="/x/uv"),
+            mock.patch.object(provision, "_ensure_engine", return_value=True),
+            mock.patch.object(provision, "_venv_ready", return_value=True),
+            mock.patch.object(provision, "_ensure_venv") as venv,
+            mock.patch("backend.engine.scan_new_templates", return_value=[]),
+        ):
+            assert provision.provision_engine().ok is True
+        assert not venv.called
+
+    def test_a_rebuild_starts_from_a_clean_venv(self, tmp_path: Path):
+        """The verify step asks for a rebuild after it failed on this venv; uv would
+        otherwise keep a venv whose interpreter it cannot start."""
+        venv_dir = tmp_path / "engine" / "mcp-local" / ".venv"
+        venv_dir.mkdir(parents=True)
+        (venv_dir / "pyvenv.cfg").write_text("home = /gone\n", encoding="utf-8")
+        seen: list[bool] = []
+        with (
+            mock.patch.object(provision, "resolve_uv", return_value="/x/uv"),
+            mock.patch.object(provision, "_ensure_engine", return_value=True),
+            mock.patch.object(provision, "_venv_ready", return_value=True),
+            mock.patch.object(
+                provision,
+                "_ensure_venv",
+                side_effect=lambda *a: seen.append(venv_dir.exists()) or True,
+            ),
+            mock.patch("backend.engine.scan_new_templates", return_value=[]),
+        ):
+            assert provision.provision_engine(rebuild_venv=True).ok is True
+        assert seen == [False]
+
+    def test_a_venv_whose_base_interpreter_is_gone_is_rebuilt(self, tmp_path: Path):
+        root = tmp_path / "engine"
+        python = provision.paths.venv_python(root)
+        python.parent.mkdir(parents=True)
+        python.write_text("#!/bin/sh", encoding="utf-8")
+        (root / "mcp-local" / ".venv" / "pyvenv.cfg").write_text(
+            f"home = {tmp_path / 'moved-away'}\n", encoding="utf-8"
+        )
+        assert provision._venv_ready(root) is False
 
     def test_a_successful_run_reports_the_resolved_tag(self):
         with (
@@ -912,7 +948,7 @@ class TestProvision:
                 return_value=["corp"],
             ),
         ):
-            outcome = provision.provision()
+            outcome = provision.provision_engine()
         assert outcome.ok is True
         assert outcome.engine_tag == "v0.3.8"
         assert "analyzed 1 template(s)" in outcome.log
@@ -929,7 +965,7 @@ class TestProvision:
             mock.patch.object(provision, "_ensure_venv", return_value=True),
             mock.patch("backend.engine.scan_new_templates", return_value=[]),
         ):
-            outcome = provision.provision()
+            outcome = provision.provision_engine()
         assert outcome.ok is True
         source = Path(provision.__file__).read_text(encoding="utf-8")
         assert "register_app" not in source and "bridges" not in source
@@ -945,7 +981,7 @@ class TestProvision:
                 side_effect=RuntimeError("engine exploded"),
             ),
         ):
-            outcome = provision.provision()
+            outcome = provision.provision_engine()
         assert outcome.ok is True
         assert "template analysis skipped" in outcome.log
 
@@ -1076,7 +1112,7 @@ class TestShippedAgentsDoNotPreAuthorizeTools:
 class TestTheProvisionLogIsDecodedAsUtf8:
     """`_run`'s captured output is the provisioning log the operator reads.
 
-    ``ProvisionState`` serves it straight to the dashboard
+    ``GET /setup`` serves it straight to the dashboard
     (``{"ok": ..., "log": self.log[-LOG_TAIL_CHARS:], ...}``), so whatever this
     decode gets wrong is what a human sees while trying to work out why an
     install failed — the one moment the log has to be right.

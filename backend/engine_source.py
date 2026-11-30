@@ -41,7 +41,6 @@ import hashlib
 import json
 import logging
 import os
-import shutil
 import tarfile
 from pathlib import Path
 from typing import Callable
@@ -422,7 +421,7 @@ def install_engine(
     archive = work / "engine.tar.gz"
     unpacked = work / "unpacked"
     try:
-        shutil.rmtree(work, ignore_errors=True)
+        _host.rmtree_force(work)
         unpacked.mkdir(parents=True, exist_ok=True)
         ok, error = download_archive(archive)
         if not ok:
@@ -444,7 +443,10 @@ def install_engine(
             return False
         # Keep build paths short: GitHub's wrapper includes the repository name
         # and full commit, which can exhaust Windows' path budget in setuptools.
-        extracted = extracted.rename(work / "src")
+        # Retried: an indexer or a virus scanner looking at the fresh tree holds it
+        # for a moment on Windows.
+        _host.rename_with_retry(extracted, work / "src")
+        extracted = work / "src"
         # Marker into the STAGING tree, then swap. Reversing these leaves a window
         # where the old engine is already retired and a failing marker write makes
         # the new (complete) tree read as not-installed — see write_source_marker.
@@ -479,7 +481,7 @@ def install_engine(
         logger.warning("pptx-maker: engine install failed: %s", exc)
         return False
     finally:
-        shutil.rmtree(work, ignore_errors=True)
+        _host.rmtree_force(work)
 
 
 def _swap_in(
@@ -506,15 +508,18 @@ def _swap_in(
     # Unique per call: a failed rollback leaves the previous engine here, and a
     # pid-only name would let the next call in this process delete it below.
     retired = engine_root.parent / f".{engine_root.name}.old.{os.getpid()}.{os.urandom(4).hex()}"
-    shutil.rmtree(staging, ignore_errors=True)
-    shutil.move(str(extracted), str(staging))
+    _host.rmtree_force(staging)
+    # Every rename here waits out a brief Windows hold (a running sdpm server, an
+    # antivirus scan) instead of aborting the update on the first refusal. The
+    # extracted tree is under `engine_root.parent` already, so this is a rename.
+    _host.rename_with_retry(extracted, staging)
     moved_aside = False
     committed = False
     try:
         if engine_root.exists():
-            os.replace(engine_root, retired)
+            _host.replace_with_retry(engine_root, retired)
             moved_aside = True
-        os.replace(staging, engine_root)
+        _host.replace_with_retry(staging, engine_root)
         # The finalizer's FAILURE and its RAISING are the same outcome — an engine
         # root holding a tree that cannot be used — so they take the same unwind.
         #
@@ -578,7 +583,7 @@ def _swap_in(
         # `_ensure_clone` already promises on a network failure.
         if moved_aside and not engine_root.exists():
             try:
-                os.replace(retired, engine_root)
+                _host.replace_with_retry(retired, engine_root)
             except OSError:
                 logger.error(
                     "pptx-maker: engine swap failed and the previous tree could not be "
@@ -588,14 +593,14 @@ def _swap_in(
                 raise
         raise
     finally:
-        shutil.rmtree(staging, ignore_errors=True)
+        _host.rmtree_force(staging)
         # Only a committed swap removes the retired tree. A rollback renames it back
         # (so there is nothing left to remove), and a rollback that could not do that
         # leaves it as the only copy of the working engine. "Is `engine_root`
         # populated" is not the test: a failed rollback can leave the NEW tree there
         # (Windows refuses to rename a directory with a file held open).
         if committed:
-            shutil.rmtree(retired, ignore_errors=True)
+            _host.rmtree_force(retired)
 
 
 def _not_restored(engine_root: Path, retired: Path) -> OSError:
@@ -617,7 +622,7 @@ def _restore_previous(engine_root: Path, staging: Path, retired: Path, moved_asi
     returns False so the caller does not report the old engine as kept.
     """
     try:
-        os.replace(engine_root, staging)
+        _host.replace_with_retry(engine_root, staging)
     except OSError as exc:
         logger.warning(
             "pptx-maker: could not move the unfinalized engine out of %s (%s); "
@@ -629,13 +634,13 @@ def _restore_previous(engine_root: Path, staging: Path, retired: Path, moved_asi
             (engine_root / SOURCE_MARKER_FILENAME).unlink(missing_ok=True)
         except OSError:
             pass
-        shutil.rmtree(engine_root, ignore_errors=True)
+        _host.rmtree_force(engine_root)
     if not moved_aside:
         return True
     try:
         if engine_root.exists():
             raise OSError(f"{engine_root} still holds part of the new tree")
-        os.replace(retired, engine_root)
+        _host.replace_with_retry(retired, engine_root)
     except OSError as exc:
         logger.error(
             "pptx-maker: engine rollback failed (%s); the previous tree is preserved at %s",

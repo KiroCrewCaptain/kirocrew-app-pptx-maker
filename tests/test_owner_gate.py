@@ -27,14 +27,14 @@ from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 
 import harness
-from backend import _host, engine, routes
+from backend import _host, engine, routes, setup
 
 _BASE = "/api/apps/pptx-maker"
 _OWNER = "owner-user"
 _NON_OWNER = "other-dashboard-user"
 _NO_APP = "<absent>"
 
-#: (method, path, body kwargs) for all ten mutating routes.
+#: (method, path, body kwargs) for every mutating route and alias.
 _MUTATING = [
     ("PUT", "/settings", {"json": {"deckRoot": "/tmp"}}),
     ("POST", "/styles/import?name=evil", {"data": b"<html><body>x</body></html>"}),
@@ -44,8 +44,11 @@ _MUTATING = [
     ("POST", "/templates/import?name=evil", {"data": b"PK\x03\x04junk"}),
     ("POST", "/templates/rename", {"json": {"name": "owner-deck", "to": "evil"}}),
     ("DELETE", "/templates?name=owner-deck", {}),
+    ("POST", "/setup", {}),
+    ("POST", "/setup?force=icons", {}),
     ("POST", "/engine/provision", {}),
     ("POST", "/assets/provision?force=true", {}),
+    ("PUT", "/settings", {"json": {"sofficePath": ""}}),
 ]
 
 
@@ -82,10 +85,15 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     denials = ctx.denials
     monkeypatch.setattr(engine, "user_config_dir", lambda: user_cfg)
     started: list[str] = []
-    monkeypatch.setattr(routes, "_run_provision", lambda: started.append("engine"))
-    monkeypatch.setattr(routes, "_provision_assets", lambda force: started.append("assets"))
-    monkeypatch.setattr(routes._engine_state, "state", "idle", raising=False)
-    monkeypatch.setattr(routes._assets_state, "state", "idle", raising=False)
+
+    def _run(*, force_icons: bool = False) -> None:
+        # Stands in for the run: records it, then releases the claim `try_start`
+        # took, as the real run's `finally` does.
+        started.append("setup+icons" if force_icons else "setup")
+        with setup._lock:
+            setup._running = False
+
+    monkeypatch.setattr(setup, "run", _run)
     return SimpleNamespace(tmp=tmp_path, user_cfg=user_cfg, started=started, denials=denials)
 
 
@@ -135,7 +143,7 @@ async def _refused_caller_gets_owner_only_and_nothing_changes(
         _snapshot(env.user_cfg) == before
     ), "a refused request changed the owner's config or library"
     assert env.started == [], f"a refused request started provisioning: {env.started}"
-    assert routes._engine_state.state == "idle" and routes._assets_state.state == "idle"
+    assert not setup.is_running()
     assert len(env.denials) == 1 and env.denials[0].startswith("pptx-maker."), env.denials
 
 
@@ -171,7 +179,7 @@ async def _owner_and_app_token_are_admitted(env, who: dict[str, str]) -> None:
     config = json.loads((env.user_cfg / "config.json").read_text())
     assert config.get("output_dir") == str(deck_root.resolve())
     assert (env.user_cfg / "styles" / "mine.html").exists()
-    assert env.started == ["engine"]
+    assert env.started == ["setup"]
     assert env.denials == []
 
 

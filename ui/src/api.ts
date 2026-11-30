@@ -54,10 +54,58 @@ export interface DeckDetail {
   slides: SlideRef[]
 }
 
+/** One step of the one-click setup, as `GET /setup` reports it. */
+export type SetupStepId = 'preflight' | 'engine' | 'verify' | 'pdftoppm' | 'icons' | 'soffice'
+
+export type SetupStepState = 'pending' | 'running' | 'done' | 'error' | 'missing'
+
+/**
+ * What to do about a step: a code the card words in the user's language, plus the
+ * command to copy or the page to open when the hint names one.
+ */
+export interface SetupHint {
+  code: string
+  command?: string
+  url?: string
+  need?: string
+}
+
+export interface SetupStep {
+  id: SetupStepId
+  state: SetupStepState
+  /** True for LibreOffice: decks are made without it. */
+  optional: boolean
+  /** The cause of a failed step, the tool's own words. */
+  error: string
+  hint: SetupHint | null
+  /** Seconds the step took, or has taken so far. */
+  elapsed: number
+  log: string
+  detail: Record<string, unknown>
+}
+
+export interface SetupStatus {
+  /** Every required step passed, and still holds now. */
+  ready: boolean
+  running: boolean
+  current: SetupStepId | null
+  engineTag: string
+  steps: SetupStep[]
+}
+
+export interface AppSettings {
+  deckRoot: string
+  default: string
+  /** The owner-set LibreOffice path; empty when none is set. Absent from an older backend. */
+  sofficePath?: string
+}
+
 export interface EngineStatus {
   ready: boolean
   clone: boolean
   venv: boolean
+  /** The setup's verify step passed for this engine environment. Absent from an older backend. */
+  verified?: boolean
   pinnedTag: string
   provision: {
     state: 'idle' | 'running' | 'done' | 'error'
@@ -234,23 +282,29 @@ export async function fetchArtifactJson<T>(relative: string): Promise<T> {
 }
 
 export const pptxMakerApi = {
+  /** Every setup step, and whether PPTX Maker is ready to make decks. */
+  setup: () => request<SetupStatus>('/setup'),
+  /** Run the one-click setup; it resumes at a failed step. Idempotent while it runs. */
+  startSetup: () => request<{ state: string }>('/setup', { method: 'POST' }),
   engine: () => request<EngineStatus>('/engine'),
-  provisionEngine: () => request<{ state: string }>('/engine/provision', { method: 'POST' }),
   deps: () => request<DepsStatus>('/deps'),
   assets: () => request<AssetsStatus>('/assets'),
-  provisionAssets: (force = false) =>
-    request<{ state: string }>(`/assets/provision${force ? '?force=true' : ''}`, {
-      method: 'POST',
-    }),
 
   // `/settings`, the built-in's `/config`: the gateway owns
   // `/api/apps/{name}/config` and answers it before any app route.
-  config: () => request<{ deckRoot: string; default: string }>('/settings'),
+  config: () => request<AppSettings>('/settings'),
   setDeckRoot: (deckRoot: string) =>
     request<{ saved: boolean; deckRoot: string }>('/settings', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ deckRoot }),
+    }),
+  /** Set the LibreOffice path PPTX Maker uses when it finds none itself; `''` clears it. */
+  setSofficePath: (sofficePath: string) =>
+    request<{ saved: boolean; sofficePath: string }>('/settings', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sofficePath }),
     }),
 
   decks: () => request<{ decks: DeckSummary[] }>('/decks'),

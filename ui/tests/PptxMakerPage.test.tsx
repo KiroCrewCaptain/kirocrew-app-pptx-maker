@@ -8,8 +8,9 @@
  *    deck being built, and it has to return null on the FIRST poll or opening a
  *    finished deck would yank the user to whatever was last touched.
  * 2. **The page** — rendered against a mocked API surface, asserting the layout
- *    contract (PageHeader, stat row), that the engine banner appears only when the
- *    engine is missing, and that deck selection drives the viewer.
+ *    contract (PageHeader, stat row), that the setup card appears only until setup
+ *    is done (or while LibreOffice is missing), and that deck selection drives the
+ *    viewer.
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
@@ -325,14 +326,15 @@ describe('board helpers', () => {
 
 // ── page ────────────────────────────────────────────────────────────────────
 
-const mockApi = {
+const mockApi: Record<string, ReturnType<typeof vi.fn>> = {
+  setup: vi.fn(),
+  startSetup: vi.fn(),
   engine: vi.fn(),
-  provisionEngine: vi.fn(),
   deps: vi.fn(),
   assets: vi.fn(),
-  provisionAssets: vi.fn(),
   config: vi.fn(),
   setDeckRoot: vi.fn(),
+  setSofficePath: vi.fn(),
   decks: vi.fn(),
   deck: vi.fn(),
   styles: vi.fn(),
@@ -390,6 +392,44 @@ function assetsStatus(over: Record<string, unknown> = {}) {
   }
 }
 
+const STEP_IDS = ['preflight', 'engine', 'verify', 'pdftoppm', 'icons', 'soffice'] as const
+
+function step(id: (typeof STEP_IDS)[number], over: Record<string, unknown> = {}) {
+  return {
+    id,
+    state: 'pending',
+    optional: id === 'soffice',
+    error: '',
+    hint: null,
+    elapsed: 0,
+    log: '',
+    detail: {},
+    ...over,
+  }
+}
+
+/** `GET /setup` with each step's overrides; every other step pending. */
+function setupStatus(over: Record<string, Record<string, unknown>> = {}, running = false) {
+  return {
+    ready: false,
+    running,
+    current: running ? 'engine' : null,
+    engineTag: 'v0.3.8',
+    steps: STEP_IDS.map((id) => step(id, over[id] ?? {})),
+  }
+}
+
+/** Setup done, LibreOffice found: the card hides. */
+const READY_SETUP = {
+  ready: true,
+  running: false,
+  current: null,
+  engineTag: 'v0.3.8',
+  steps: STEP_IDS.map((id) =>
+    step(id, id === 'soffice' ? { state: 'done', detail: { path: '/usr/bin/soffice' } } : { state: 'done' }),
+  ),
+}
+
 /** The deck-start button for *label*, once the engine gate has opened it. */
 async function enabledModeButton(label: string): Promise<HTMLButtonElement> {
   const button = (await screen.findByText(label)).closest('button') as HTMLButtonElement
@@ -413,6 +453,7 @@ describe('PptxMakerPage', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockApi.engine.mockResolvedValue(READY_ENGINE)
+    mockApi.setup.mockResolvedValue(READY_SETUP)
     mockApi.deps.mockResolvedValue({
       labels: {},
       present: {},
@@ -453,177 +494,78 @@ describe('PptxMakerPage', () => {
     expect(screen.getByText('Finished files')).toBeTruthy()
   })
 
-  it('does not show the engine banner when the engine is ready', async () => {
+  it('shows no setup card once setup is done and LibreOffice is found', async () => {
     await renderPage()
     await screen.findByTestId('page-header')
-    await waitFor(() => expect(mockApi.engine).toHaveBeenCalled())
-    expect(screen.queryByText(/is not installed yet/i)).toBeNull()
+    await waitFor(() => expect(mockApi.setup).toHaveBeenCalled())
+    expect(screen.queryByTestId('pptx-setup')).toBeNull()
   })
 
-  it('shows the engine banner with an install action when the engine is missing', async () => {
-    mockApi.engine.mockResolvedValue({
-      ready: false,
-      clone: false,
-      venv: false,
-      pinnedTag: 'v0.3.8',
-      provision: { state: 'idle', log: '', elapsed: 0 },
-    })
+  it('offers the one-click setup on a fresh install and starts it in one call', async () => {
+    mockApi.setup.mockResolvedValue(setupStatus())
+    mockApi.startSetup.mockResolvedValue({ state: 'running' })
     await renderPage()
-    expect(await screen.findByText(/is not installed yet/i)).toBeTruthy()
-    expect(screen.getByText('Install engine')).toBeTruthy()
+    expect(await screen.findByText('Install the presentation engine')).toBeTruthy()
+    expect(screen.getByText('Install the icon packs')).toBeTruthy()
+    const buttons = screen.getAllByText('Set up PPTX Maker')
+    await userEvent.click(buttons[buttons.length - 1])
+    await waitFor(() => expect(mockApi.startSetup).toHaveBeenCalledTimes(1))
   })
 
-  it('starts the engine install when the banner action is used', async () => {
-    mockApi.engine.mockResolvedValue({
-      ready: false,
-      clone: false,
-      venv: false,
-      pinnedTag: 'v0.3.8',
-      provision: { state: 'idle', log: '', elapsed: 0 },
-    })
-    mockApi.provisionEngine.mockResolvedValue({ state: 'running' })
-    await renderPage()
-    await userEvent.click(await screen.findByText('Install engine'))
-    await waitFor(() => expect(mockApi.provisionEngine).toHaveBeenCalled())
-  })
-
-  it('shows the cause of a failed install, not its last log line', async () => {
-    // Multi-line like uv's output: the last-line rule would show only the hint.
+  it('shows a failed step with its cause, its hint and a Retry', async () => {
+    // Multi-line like uv's output: the whole cause is shown, not its last line.
     const cause = [
       'dependency resolve failed: Using CPython 3.15.2',
       "error: Distribution `pywin32==311` can't be installed",
       'hint: pywin32 only has wheels for cp310 to cp314',
     ].join('\n')
-    mockApi.engine.mockResolvedValue({
-      ready: false,
-      clone: true,
-      venv: false,
-      pinnedTag: 'v0.3.8',
-      provision: {
-        state: 'error',
-        log: `resolving engine dependencies…\n${cause}\nthe new engine failed to build; keeping the existing one`,
-        error: cause,
-        elapsed: 3,
-      },
-    })
+    mockApi.setup.mockResolvedValue(
+      setupStatus({ preflight: { state: 'done' }, engine: { state: 'error', error: cause, hint: { code: 'retry' } } }),
+    )
+    mockApi.startSetup.mockResolvedValue({ state: 'running' })
     await renderPage()
-    expect(await screen.findByText(/pywin32==311/)).toBeTruthy()
+    const row = await screen.findByTestId('setup-step-engine')
+    expect(row.textContent).toContain('Failed')
     expect(screen.getByRole('alert').textContent).toContain('only has wheels for cp310')
-    expect(screen.queryByText(/keeping the existing one/)).toBeNull()
-    expect(screen.getByText('Try the install again')).toBeTruthy()
+    expect(row.textContent).toContain('Choose Retry. If it fails again')
+    await userEvent.click(screen.getByText('Retry'))
+    await waitFor(() => expect(mockApi.startSetup).toHaveBeenCalledTimes(1))
   })
 
-  it('shows the last log line of a failed install when the backend sends no error', async () => {
-    mockApi.engine.mockResolvedValue({
-      ready: false,
-      clone: true,
-      venv: false,
-      pinnedTag: 'v0.3.8',
-      provision: {
-        state: 'error',
-        log: 'resolving engine dependencies…\nthe new engine failed to build; keeping the existing one',
-        elapsed: 3,
-      },
+  it('narrates a running setup instead of offering the action again', async () => {
+    mockApi.setup.mockResolvedValue(
+      setupStatus({ preflight: { state: 'done' }, engine: { state: 'running', elapsed: 42 } }, true),
+    )
+    await renderPage()
+    expect(await screen.findByText(/Working… 42s/)).toBeTruthy()
+    const button = screen.getByText('Setting up…').closest('button') as HTMLButtonElement
+    expect(button.disabled).toBe(true)
+  })
+
+  it('keeps a slim LibreOffice note with the command to copy once setup is done', async () => {
+    mockApi.setup.mockResolvedValue({
+      ...setupStatus(Object.fromEntries(STEP_IDS.map((id) => [id, { state: 'done' }]))),
+      ready: true,
+      steps: STEP_IDS.map((id) =>
+        id === 'soffice'
+          ? step(id, {
+              state: 'missing',
+              hint: { code: 'soffice_command', command: 'brew install --cask libreoffice' },
+            })
+          : step(id, { state: 'done' }),
+      ),
     })
     await renderPage()
-    expect(await screen.findByText(/keeping the existing one/)).toBeTruthy()
-    expect(screen.queryByText(/resolving engine dependencies/)).toBeNull()
+    expect(await screen.findByText('Slide previews need LibreOffice')).toBeTruthy()
+    expect(screen.getByTestId('setup-command').textContent).toContain('brew install --cask libreoffice')
+    expect(screen.queryByText('Install the presentation engine')).toBeNull()
+    expect(screen.getByText('Re-check')).toBeTruthy()
   })
 
-  it('narrates a running install instead of offering the action again', async () => {
-    mockApi.engine.mockResolvedValue({
-      ready: false,
-      clone: true,
-      venv: false,
-      pinnedTag: 'v0.3.8',
-      provision: { state: 'running', log: 'resolving engine dependencies…', elapsed: 42 },
-    })
+  it('surfaces a setup status that cannot be read', async () => {
+    mockApi.setup.mockRejectedValue(new Error('setup status unavailable'))
     await renderPage()
-    expect(await screen.findByText(/42s/)).toBeTruthy()
-    expect(screen.queryByText('Install engine')).toBeNull()
-  })
-
-  it('offers the icon packs once the engine is ready and they are missing', async () => {
-    mockApi.assets.mockResolvedValue(assetsStatus())
-    mockApi.provisionAssets.mockResolvedValue({ state: 'running' })
-    await renderPage()
-    expect(await screen.findByText('The icon packs are not installed yet.')).toBeTruthy()
-    await userEvent.click(screen.getByText('Install icon packs'))
-    await waitFor(() => expect(mockApi.provisionAssets).toHaveBeenCalledTimes(1))
-  })
-
-  it('narrates a running icon-pack install instead of offering it again', async () => {
-    mockApi.assets.mockResolvedValue(assetsStatus({ state: 'running', elapsed: 7 }))
-    await renderPage()
-    expect(await screen.findByText(/Installing the icon packs… 7s/)).toBeTruthy()
-    expect(screen.queryByText('Install icon packs')).toBeNull()
-  })
-
-  it('offers a retry after a failed icon-pack install', async () => {
-    mockApi.assets.mockResolvedValue(assetsStatus({ state: 'error' }))
-    await renderPage()
-    expect(await screen.findByText('The icon packs could not be installed.')).toBeTruthy()
-    expect(screen.getByText('Install icon packs')).toBeTruthy()
-  })
-
-  it('says nothing about icon packs once they are installed', async () => {
-    await renderPage()
-    await screen.findByTestId('page-header')
-    await waitFor(() => expect(mockApi.assets).toHaveBeenCalled())
-    expect(screen.queryByTestId('pptx-icon-packs')).toBeNull()
-  })
-
-  it('does not ask for the icon packs before the engine is installed', async () => {
-    mockApi.engine.mockResolvedValue({
-      ...READY_ENGINE,
-      ready: false,
-      provision: { state: 'idle' as const, log: '', elapsed: 0 },
-    })
-    mockApi.assets.mockResolvedValue(assetsStatus())
-    await renderPage()
-    expect(await screen.findByText('Install engine')).toBeTruthy()
-    expect(mockApi.assets).not.toHaveBeenCalled()
-    expect(screen.queryByText('Install icon packs')).toBeNull()
-  })
-
-  it('notes a missing optional dependency without blocking anything', async () => {
-    mockApi.deps.mockResolvedValue({
-      labels: { soffice: 'LibreOffice' },
-      present: { soffice: false },
-      managed: { soffice: false },
-      missing: ['soffice'],
-      hints: {},
-    })
-    await renderPage()
-    expect(await screen.findByText(/LibreOffice is not installed/)).toBeTruthy()
-  })
-
-  it('shows the install command for a dependency it cannot install itself', async () => {
-    // The warning used to name the tool and stop, leaving no next step.
-    mockApi.deps.mockResolvedValue({
-      labels: { soffice: 'LibreOffice' },
-      present: { soffice: false },
-      managed: { soffice: false },
-      missing: ['soffice'],
-      hints: { soffice: 'brew install --cask libreoffice' },
-    })
-    await renderPage()
-    // The command is interpolated into the one whole-sentence key (the i18n gate
-    // rejects a sentence split across keys), so match the substring.
-    expect(await screen.findByText(/brew install --cask libreoffice/)).toBeTruthy()
-  })
-
-  it('says nothing once a tool resolves from the app-managed install', async () => {
-    // pdftoppm ships with the app now, so warning about it would be a false alarm.
-    mockApi.deps.mockResolvedValue({
-      labels: { soffice: 'LibreOffice', pdftoppm: 'poppler' },
-      present: { soffice: true, pdftoppm: true },
-      managed: { soffice: false, pdftoppm: true },
-      missing: [],
-      hints: {},
-    })
-    await renderPage()
-    expect(screen.queryByText(/is not installed/)).toBeNull()
+    expect(await screen.findByText(/setup status unavailable/)).toBeTruthy()
   })
 
   it('lists decks and opens the first one in the viewer', async () => {

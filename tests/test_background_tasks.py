@@ -41,10 +41,15 @@ async def _a_parked_background_run_survives_a_collection() -> None:
     await async_wait_until(lambda: not held, describe=lambda: f"held runs: {len(held)}")
 
 
-def test_both_provisioning_routes_start_their_run_through_the_holder() -> None:
+def test_every_setup_route_starts_its_run_through_the_holder() -> None:
     import inspect
 
-    for handler in (routes._handle_engine_provision, routes._handle_assets_provision):
-        source = inspect.getsource(inspect.unwrap(handler))
-        assert "_run_in_background(" in source
-        assert "asyncio.ensure_future(" not in source
+    source = inspect.getsource(routes._start_setup)
+    assert "_run_in_background(" in source
+    assert "asyncio.ensure_future(" not in source
+    for handler in (
+        routes._handle_setup_start,
+        routes._handle_engine_provision,
+        routes._handle_assets_provision,
+    ):
+        assert "_start_setup(" in inspect.getsource(inspect.unwrap(handler))

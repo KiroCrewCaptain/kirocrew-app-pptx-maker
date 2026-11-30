@@ -8,13 +8,15 @@ again on disable.
 
 Routes (browser-facing, relative to ``/api/apps/pptx-maker``):
 
-  GET  /engine              -> {"ready","clone","venv"}
-  POST /engine/provision    -> download + build the engine
+  GET  /setup               -> every setup step: state, error, hint, elapsed
+  POST /setup               -> run the one-click setup (resumes at a failed step)
+  GET  /engine              -> {"ready","clone","venv","verified"}
+  POST /engine/provision    -> an alias of POST /setup
   GET  /deps                -> optional-binary status
-  GET  /assets              -> icon-pack provisioning status
-  POST /assets/provision    -> start the icon-pack download
-  GET  /settings            -> {"deckRoot"}
-  PUT  /settings            -> set the deck output directory
+  GET  /assets              -> icon-pack status
+  POST /assets/provision    -> an alias of POST /setup (``?force=true`` rebuilds the packs)
+  GET  /settings            -> {"deckRoot","default","sofficePath"}
+  PUT  /settings            -> set the deck output directory and/or the LibreOffice path
   GET  /decks               -> deck list
   GET  /deck?id=<deckId>    -> one deck's detail
   GET  /preview/<deckId>/<subpath...>  -> a deck artifact
@@ -62,11 +64,9 @@ import binascii
 import json
 import logging
 import mimetypes
+import os
 import re
 import secrets
-import shutil
-import threading
-import time
 from dataclasses import dataclass
 from functools import partial, wraps
 from pathlib import Path
@@ -76,7 +76,9 @@ from aiohttp import web
 
 from . import _host
 from . import _host as hooks
-from . import decks, engine, library, paths, preview_tools, provision
+from . import app_settings, decks, engine, icon_packs, library, paths, preview_tools, provision
+from . import setup, soffice
+from . import setup_state as ss
 from ._fs import atomic_write
 from ._host import (
     FileTooLargeError,
@@ -380,18 +382,6 @@ _MAX_BODY_BYTES = library.MAX_TEMPLATE_BYTES
 
 _T = TypeVar("_T")
 
-# Icon-pack provisioning state. One job at a time, guarded by a plain lock: the
-# state is touched from worker threads (the download) and from the loop (status
-# reads), and the critical sections are field assignments.
-_assets_state = engine.ProvisionState()
-_assets_lock = threading.Lock()
-
-# Engine provisioning (clone + venv build) state. Same shape and reason as the
-# icon-pack job above: it runs for minutes, so the request starts it and the UI
-# polls ``/engine`` for the outcome.
-_engine_state = engine.ProvisionState()
-_engine_lock = threading.Lock()
-
 
 async def off_loop(fn: Callable[..., _T], *args: Any, **kwargs: Any) -> _T:
     """Run a blocking callable on a worker thread of the event loop's default pool.
@@ -575,90 +565,102 @@ def _query_name(request: web.Request, key: str = "name") -> str:
     return (request.query.get(key) or "").strip()
 
 
-# ── engine / dependency / asset status ──────────────────────────────────────
+# ── setup, engine, dependency and asset status ──────────────────────────────
 
 
-async def _handle_engine(request: web.Request) -> web.Response:
-    """GET /engine — whether the vendored engine is provisioned.
+async def _handle_setup(request: web.Request) -> web.Response:
+    """GET /setup — every setup step's state, cause, hint and elapsed time.
 
-    Drives the first-run banner. Deliberately cheap (filesystem probes only) so
-    the UI can poll it while provisioning is still running, and it carries the
-    provisioning job's state + log tail so the banner can narrate progress.
+    Cheap (the saved state plus filesystem probes), so the setup card polls it while
+    a run is going.
     """
-    status = await off_loop(engine.engine_status)
-    with _engine_lock:
-        status["provision"] = {
-            "state": _engine_state.state,
-            "log": _engine_state.log[-engine.LOG_TAIL_CHARS :],
-            "error": _engine_state.error[-engine.LOG_TAIL_CHARS :],
-            "elapsed": _engine_state.elapsed(),
-        }
-    status["pinnedTag"] = provision.ENGINE_TAG
-    return web.json_response(status)
+    return web.json_response(await off_loop(setup.snapshot))
 
 
-def _run_provision() -> None:
-    """Provision the engine on a worker thread and record the outcome."""
-    try:
-        outcome = provision.provision()
-    except Exception as exc:  # noqa: BLE001 - a background job must not vanish silently
-        logger.warning("pptx-maker: engine provisioning failed: %s", exc, exc_info=True)
-        with _engine_lock:
-            _engine_state.state = "error"
-            _engine_state.log = f"provisioning failed: {exc}"
-            _engine_state.error = str(exc)
-        _audit("engine_provision", provision.ENGINE_TAG, "failed", error=str(exc))
-        return
-    if not outcome.ok:
-        logger.warning(
-            "pptx-maker: engine provisioning failed: %s", outcome.error[-engine.LOG_TAIL_CHARS :]
-        )
-    with _engine_lock:
-        _engine_state.state = "done" if outcome.ok else "error"
-        _engine_state.log = outcome.log
-        _engine_state.error = outcome.error
-    _audit(
-        "engine_provision",
-        outcome.engine_tag or provision.ENGINE_TAG,
-        "ok" if outcome.ok else "failed",
-        error=outcome.error,
-    )
+async def _start_setup(request: web.Request, operation: str, *, force_icons: bool) -> web.Response:
+    """Start the one-click setup in the background; idempotent while one runs.
+
+    Explicitly user-triggered rather than automatic on enable: it downloads a
+    third-party engine and builds a virtualenv (network and minutes of CPU), so it is
+    a decision the operator makes rather than a side effect of opening a page.
+    """
+    if (owner_denied := await _refuse_non_owner(request, operation)) is not None:
+        return owner_denied
+    if not setup.try_start():
+        return web.json_response({"state": "running"}, status=202)
+    _audit("setup", f"force_icons={force_icons}", "started")
+    # Detached: the caller gets 202 at once and polls GET /setup. The run records
+    # every failure in the saved state, so nothing it raises is lost.
+    _run_in_background(off_loop(setup.run, force_icons=force_icons))
+    return web.json_response({"state": "running"}, status=202)
+
+
+async def _handle_setup_start(request: web.Request) -> web.Response:
+    """POST /setup[?force=icons] — run every setup step not already done."""
+    return await _start_setup(request, "setup", force_icons=request.query.get("force") == "icons")
 
 
 async def _handle_engine_provision(request: web.Request) -> web.Response:
-    """POST /engine/provision — clone and build the presentation engine.
+    """POST /engine/provision — an alias of ``POST /setup``, for an older page."""
+    return await _start_setup(request, "engine_provision", force_icons=False)
 
-    Explicitly user-triggered rather than automatic on enable: it clones a
-    third-party repository and builds a virtualenv (network + minutes of CPU), so
-    it is a decision the operator makes rather than a side effect of opening a
-    page. Idempotent — re-running moves an existing checkout to the pinned tag.
+
+async def _handle_assets_provision(request: web.Request) -> web.Response:
+    """POST /assets/provision[?force=true] — an alias of ``POST /setup``.
+
+    ``force=true`` rebuilds the icon packs even when they are installed, as before.
     """
-    if (owner_denied := await _refuse_non_owner(request, "engine_provision")) is not None:
-        return owner_denied
-    with _engine_lock:
-        if _engine_state.state == "running":
-            return web.json_response({"state": "running"}, status=202)
-        _engine_state.state = "running"
-        _engine_state.log = ""
-        _engine_state.error = ""
-        _engine_state.started = time.time()
-    _audit("engine_provision", provision.ENGINE_TAG, "started")
-    _run_in_background(off_loop(_run_provision))
-    return web.json_response({"state": "running"}, status=202)
+    return await _start_setup(
+        request, "assets_provision", force_icons=request.query.get("force") == "true"
+    )
+
+
+#: The steps ``GET /engine``'s ``provision`` block narrates: the engine and its tools.
+_ENGINE_STEPS = ("preflight", "engine", "verify", "pdftoppm")
+
+
+def _engine_view() -> dict:
+    """``GET /engine``: the engine's status, with the setup's engine steps as ``provision``.
+
+    BLOCKING (filesystem probes) — via ``off_loop``.
+    """
+    status = engine.engine_status()
+    state, running, current = setup.current_state()
+    views = [setup.step_view(state, running, step) for step in _ENGINE_STEPS]
+    failed = next((v for v in views if v["state"] == ss.ERROR), None)
+    if running and current in _ENGINE_STEPS:
+        phase = "running"
+    elif failed is not None:
+        phase = "error"
+    elif all(v["state"] == ss.DONE for v in views):
+        phase = "done"
+    else:
+        phase = "idle"
+    status["provision"] = {
+        "state": phase,
+        "log": "\n".join(v["log"] for v in views if v["log"])[-engine.LOG_TAIL_CHARS :],
+        "error": failed["error"] if failed else "",
+        "elapsed": sum(v["elapsed"] for v in views),
+    }
+    status["pinnedTag"] = provision.ENGINE_TAG
+    return status
+
+
+async def _handle_engine(request: web.Request) -> web.Response:
+    """GET /engine — whether the vendored engine is provisioned and verified."""
+    return web.json_response(await off_loop(_engine_view))
 
 
 def _deps_status() -> dict:
     """Optional preview binaries: whether each resolves, and from where.
 
     ``present`` and ``missing`` are derived from the SAME resolver
-    (:func:`engine.optional_dep_path`) so they can never disagree. Resolving via
-    a bare ``shutil.which`` here while ``missing_optional_deps`` also consults
-    the app-managed directory would report a tool as absent and not-missing at
-    once.
+    (:func:`engine.optional_dep_path`) so they can never disagree.
 
-    ``managed`` distinguishes the app's own install from the user's system one,
-    which is what lets the UI say "installed by KiroCrew" rather than implying
-    the host changed.
+    ``managed`` is true only for a tool this app provides itself (the ``pdftoppm``
+    launcher), which is what lets the UI say "installed by Kiro Crew" rather than
+    implying the host changed. LibreOffice is never the app's: a ``soffice`` found
+    through the managed directory is the setup's link to the user's own install.
 
     BLOCKING (filesystem probes over ``PATH``) — called through ``off_loop``.
     """
@@ -669,7 +671,8 @@ def _deps_status() -> dict:
         "labels": dict(engine.OPTIONAL_DEPS),
         "present": {name: path is not None for name, path in resolved.items()},
         "managed": {
-            name: bool(path and path.startswith(managed_bin)) for name, path in resolved.items()
+            name: bool(path and path.startswith(managed_bin) and name != preview_tools.SOFFICE)
+            for name, path in resolved.items()
         },
         "missing": missing,
         # The one missing tool the user must install themselves, with the command
@@ -689,203 +692,84 @@ async def _handle_deps(request: web.Request) -> web.Response:
     The upstream app shelled out to ``brew``/``apt-get`` from a browser request,
     which is a privileged host mutation driven by an unauthenticated-to-the-OS
     caller — the dashboard shows the command and the user runs it.
-
-    ``pdftoppm`` is not in that category: it is provided by an app-private
-    launcher over the engine venv's own ``pypdfium2`` (see :mod:`.preview_tools`),
-    installed as part of ``POST /engine/provision``. Nothing is elevated and
-    nothing is written outside this app's data dir, so there is still no
-    dependency-INSTALL endpoint here.
     """
     return web.json_response(await off_loop(_deps_status))
 
 
-def _icon_marker_path(target: Path) -> Path:
-    return target / engine.ICON_MARKER_FILENAME
-
-
-def _icon_provisioned(target: Path, tag: str) -> dict[str, bool]:
-    """Which icon packs are already provisioned for engine version *tag*.
-
-    Keyed on the engine tag so an engine upgrade re-provisions (icon sets ship
-    with the engine version), and gated on the pack's manifest actually existing
-    so a marker left behind by an interrupted download does not read as done.
-    """
-    try:
-        marker = json.loads(_icon_marker_path(target).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    if not isinstance(marker, dict) or marker.get("tag") != tag:
-        return {}
-    sources = marker.get("sources")
-    if not isinstance(sources, dict):
-        return {}
-    return {
-        source: True
-        for source, _script in engine.ICON_SOURCES
-        if sources.get(source) and (target / source / "manifest.json").is_file()
-    }
-
-
 def _assets_status() -> dict:
-    """Icon-pack provisioning status.
+    """``GET /assets``: the icon packs on disk, with the setup's icons step as progress.
 
-    BLOCKING (engine subprocess for the config dir + tag) — via ``off_loop``.
+    BLOCKING (an engine subprocess for the config dir and tag) — via ``off_loop``.
     """
-    base = engine.user_config_dir()
-    target = (base / "assets") if base is not None else None
+    target = icon_packs.target_dir()
     tag = engine.engine_tag()
-    done = _icon_provisioned(target, tag) if target is not None else {}
-    with _assets_lock:
-        state = _assets_state.state
-        log = _assets_state.log[-engine.LOG_TAIL_CHARS :]
-        elapsed = _assets_state.elapsed()
-        per_source = dict(_assets_state.per_source)
-    sources = [source for source, _ in engine.ICON_SOURCES]
+    done = icon_packs.provisioned(target, tag) if target is not None else {}
+    state, running, current = setup.current_state()
+    view = setup.step_view(state, running, "icons")
+    phase = {ss.RUNNING: "running", ss.DONE: "done", ss.ERROR: "error"}.get(view["state"], "idle")
+    per_source = view["detail"].get("perSource")
     return {
-        "sources": sources,
-        "provisioned": {source: bool(done.get(source)) for source in sources},
-        "ready": bool(done) and all(done.get(source) for source in sources),
+        "sources": list(icon_packs.SOURCES),
+        "provisioned": {source: bool(done.get(source)) for source in icon_packs.SOURCES},
+        "ready": all(done.get(source) for source in icon_packs.SOURCES),
         "tag": tag,
-        "state": state,
-        "log": log,
-        "elapsed": elapsed,
-        "perSource": per_source,
+        "state": phase,
+        "log": (view["log"] or view["error"])[-engine.LOG_TAIL_CHARS :],
+        "elapsed": view["elapsed"],
+        "perSource": per_source if isinstance(per_source, dict) else {},
     }
-
-
-def _record_assets_log(lines: list[str], line: str) -> None:
-    """Append one log line, keeping only the tail the UI shows."""
-    lines.append(line)
-    if len(lines) > 400:
-        del lines[: len(lines) - 400]
-    with _assets_lock:
-        _assets_state.log = "\n".join(lines)
-
-
-def _relocate_pack(generated: Path, destination: Path) -> None:
-    """Move a downloaded pack into the user config dir, replacing any previous one.
-
-    The packs are relocated out of the engine checkout because that checkout is
-    replaced on every app update; the user config dir survives, so a pack is
-    downloaded once per engine version rather than once per update.
-    """
-    staging = destination.with_name(destination.name + ".new")
-    if staging.exists():
-        shutil.rmtree(staging)
-    shutil.move(str(generated), str(staging))
-    if destination.exists():
-        shutil.rmtree(destination)
-    staging.rename(destination)
-
-
-def _provision_assets(force: bool) -> None:
-    """Download the icon packs. Runs on a worker thread; never on the loop."""
-    base = engine.user_config_dir()
-    if base is None:
-        with _assets_lock:
-            _assets_state.state = "error"
-            _assets_state.log = "engine not ready"
-        return
-    target = base / "assets"
-    tag = engine.engine_tag()
-    try:
-        target.mkdir(parents=True, exist_ok=True)
-    except OSError as exc:
-        with _assets_lock:
-            _assets_state.state = "error"
-            _assets_state.log = f"cannot create the assets directory: {exc}"
-        return
-
-    already = {} if force else _icon_provisioned(target, tag)
-    lines: list[str] = []
-    succeeded = dict(already)
-
-    for source, script in engine.ICON_SOURCES:
-        if already.get(source):
-            with _assets_lock:
-                _assets_state.per_source[source] = "done"
-            continue
-        with _assets_lock:
-            _assets_state.per_source[source] = "running"
-        _record_assets_log(lines, f"[{source}] downloading…")
-        result = engine.run_icon_script(source, script)
-        generated = engine.icon_vendor_output(source)
-        if result.returncode == 0 and (generated / "manifest.json").is_file():
-            try:
-                _relocate_pack(generated, target / source)
-            except OSError as exc:
-                with _assets_lock:
-                    _assets_state.per_source[source] = "error"
-                _record_assets_log(lines, f"[{source}] could not be installed: {exc}")
-                continue
-            succeeded[source] = True
-            with _assets_lock:
-                _assets_state.per_source[source] = "done"
-            _record_assets_log(lines, f"[{source}] ready")
-        else:
-            with _assets_lock:
-                _assets_state.per_source[source] = "error"
-            _record_assets_log(lines, f"[{source}] download failed (exit {result.returncode})")
-
-    try:
-        atomic_write(
-            _icon_marker_path(target),
-            json.dumps(
-                {
-                    "tag": tag,
-                    "sources": {
-                        source: bool(succeeded.get(source)) for source, _ in engine.ICON_SOURCES
-                    },
-                },
-                indent=2,
-            )
-            + "\n",
-        )
-    except OSError as exc:
-        logger.debug("pptx-maker: icon marker write failed: %s", exc)
-
-    complete = all(succeeded.get(source) for source, _ in engine.ICON_SOURCES)
-    with _assets_lock:
-        _assets_state.state = "done" if complete else "error"
-        _assets_state.log = "\n".join(lines)
 
 
 async def _handle_assets(request: web.Request) -> web.Response:
-    """GET /assets — icon-pack provisioning status."""
+    """GET /assets — icon-pack status."""
     return web.json_response(await off_loop(_assets_status))
-
-
-async def _handle_assets_provision(request: web.Request) -> web.Response:
-    """POST /assets/provision[?force=true] — start the icon-pack download.
-
-    Fire-and-forget: presentations work without icon packs, so the UI polls
-    ``/assets`` for progress rather than holding a request open for the download.
-    """
-    if (owner_denied := await _refuse_non_owner(request, "assets_provision")) is not None:
-        return owner_denied
-    with _assets_lock:
-        if _assets_state.state == "running":
-            return web.json_response({"state": "running"}, status=202)
-        _assets_state.state = "running"
-        _assets_state.log = ""
-        _assets_state.started = time.time()
-        _assets_state.per_source = {}
-    force = request.query.get("force") == "true"
-    _audit("assets_provision", f"force={force}", "started")
-    # Detached: the caller gets 202 immediately. The task is not awaited, so a
-    # failure inside it is recorded in the provisioning state (which the UI
-    # polls) rather than surfacing as an unhandled exception.
-    _run_in_background(off_loop(_provision_assets, force))
-    return web.json_response({"state": "running"}, status=202)
 
 
 # ── deck output directory ───────────────────────────────────────────────────
 
 
+def _settings_view() -> dict:
+    """``GET /settings``. BLOCKING (two small file reads) — via ``off_loop``."""
+    return {
+        "deckRoot": str(paths.deck_root()),
+        "default": paths.SEEDED_DECK_ROOT,
+        "sofficePath": app_settings.soffice_path(),
+    }
+
+
 async def _handle_get_config(request: web.Request) -> web.Response:
-    """GET /settings — the resolved deck output directory."""
-    root = await off_loop(paths.deck_root)
-    return web.json_response({"deckRoot": str(root), "default": paths.SEEDED_DECK_ROOT})
+    """GET /settings — the resolved deck output directory and the LibreOffice path."""
+    return web.json_response(await off_loop(_settings_view))
+
+
+#: The probe file the deck-folder check creates and removes again.
+_WRITE_PROBE_PREFIX = ".pptx-maker-write-check-"
+
+
+def _probe_writable(folder: Path) -> str:
+    """``""`` when files can be created in *folder* (made first if missing), else why not.
+
+    The engine writes every deck there, so a folder it cannot write would accept
+    the setting and fail the first deck instead. The probe is created exclusively
+    under a random name and removed at once. BLOCKING.
+    """
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        return f"the folder could not be created ({exc.strerror or exc})"
+    probe = folder / f"{_WRITE_PROBE_PREFIX}{secrets.token_hex(6)}"
+    try:
+        fd = os.open(probe, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except OSError as exc:
+        return f"files cannot be created in it ({exc.strerror or exc})"
+    try:
+        os.close(fd)
+    finally:
+        try:
+            probe.unlink()
+        except OSError:
+            logger.debug("pptx-maker: could not remove the write probe in the deck folder")
+    return ""
 
 
 def _write_deck_root(deck_root: str) -> tuple[int, dict]:
@@ -954,6 +838,13 @@ def _write_deck_root(deck_root: str) -> tuple[int, dict]:
             "error": "that deck folder is not a usable path",
             "code": "invalid_deck_root",
         }
+    unwritable = _probe_writable(resolved)
+    if unwritable:
+        logger.warning("pptx-maker: refused a deck root that cannot be written")
+        return 400, {
+            "error": f"PPTX Maker cannot use that deck folder: {unwritable}",
+            "code": "deck_root_not_writable",
+        }
     deck_root = str(resolved)
     config_path = paths.engine_config_path()
     if config_path.exists():
@@ -978,12 +869,36 @@ def _write_deck_root(deck_root: str) -> tuple[int, dict]:
     return 200, {"saved": True, "deckRoot": str(Path(deck_root).expanduser())}
 
 
-async def _handle_put_config(request: web.Request) -> web.Response:
-    """PUT /settings {"deckRoot": "<path>"} — set the deck output directory.
+def _write_soffice_path(value: str) -> tuple[int, dict]:
+    """Validate and store the owner's LibreOffice path (``""`` clears it). BLOCKING.
 
-    ``deckRoot`` is the ONLY writable key: the body is checked for exact key
-    equality rather than merged, so this endpoint cannot set an
-    arbitrary engine option.
+    The path must name LibreOffice's own executable and be a regular, executable
+    file (:func:`.soffice.validate_owner_path`). It is one path, never a command
+    line: it is only ever run as ``argv[0]`` with fixed arguments.
+    """
+    if value:
+        checked, why = soffice.validate_owner_path(value)
+        if checked is None:
+            return 400, {"error": why, "code": "invalid_soffice_path"}
+        value = checked
+    try:
+        app_settings.set_soffice_path(value)
+    except OSError as exc:
+        logger.warning("pptx-maker: LibreOffice path write failed: %s", exc)
+        return 500, {"error": "could not save the settings", "code": "settings_write_failed"}
+    return 200, {"saved": True, "sofficePath": value}
+
+
+#: The keys ``PUT /settings`` accepts; any other key refuses the whole request.
+_SETTINGS_KEYS = frozenset({"deckRoot", "sofficePath"})
+
+
+async def _handle_put_config(request: web.Request) -> web.Response:
+    """PUT /settings {"deckRoot"?: "<path>", "sofficePath"?: "<path>"} — save settings.
+
+    Only these two keys are writable: the body is checked against them rather than
+    merged, so this endpoint cannot set an arbitrary engine option. Both are
+    validated before either is saved, so a refused value changes nothing.
     """
     if (owner_denied := await _refuse_non_owner(request, "set_deck_root")) is not None:
         return owner_denied
@@ -991,19 +906,45 @@ async def _handle_put_config(request: web.Request) -> web.Response:
     if error is not None:
         return error
     assert body is not None
-    if set(body) != {"deckRoot"}:
+    if not body or not set(body) <= _SETTINGS_KEYS:
         return web.json_response(
-            {"error": "only 'deckRoot' may be updated", "code": "unexpected_config_key"}, status=400
+            {
+                "error": "only 'deckRoot' and 'sofficePath' may be updated",
+                "code": "unexpected_config_key",
+            },
+            status=400,
         )
     deck_root = body.get("deckRoot")
-    if not isinstance(deck_root, str) or not deck_root.strip():
+    if "deckRoot" in body and (not isinstance(deck_root, str) or not deck_root.strip()):
         return web.json_response(
             {"error": "'deckRoot' must be a non-empty string", "code": "invalid_deck_root"},
             status=400,
         )
-    status, payload = await off_loop(_write_deck_root, deck_root.strip())
-    _audit("set_deck_root", deck_root.strip(), "ok" if status == 200 else "failed")
-    return _worker_response(status, payload)
+    soffice_path = body.get("sofficePath")
+    if "sofficePath" in body:
+        if not isinstance(soffice_path, str):
+            return web.json_response(
+                {"error": "'sofficePath' must be a string", "code": "invalid_soffice_path"},
+                status=400,
+            )
+        if soffice_path.strip():
+            checked, why = await off_loop(soffice.validate_owner_path, soffice_path)
+            if checked is None:
+                return web.json_response({"error": why, "code": "invalid_soffice_path"}, status=400)
+    result: dict = {"saved": True}
+    if isinstance(deck_root, str):
+        status, payload = await off_loop(_write_deck_root, deck_root.strip())
+        _audit("set_deck_root", deck_root.strip(), "ok" if status == 200 else "failed")
+        if status != 200:
+            return _worker_response(status, payload)
+        result["deckRoot"] = payload["deckRoot"]
+    if isinstance(soffice_path, str):
+        status, payload = await off_loop(_write_soffice_path, soffice_path.strip())
+        _audit("set_soffice_path", soffice_path.strip(), "ok" if status == 200 else "failed")
+        if status != 200:
+            return _worker_response(status, payload)
+        result["sofficePath"] = payload["sofficePath"]
+    return web.json_response(result)
 
 
 # ── decks ───────────────────────────────────────────────────────────────────
@@ -1449,6 +1390,8 @@ _Handler = Callable[[web.Request], Awaitable[web.StreamResponse]]
 
 #: Every route, as ``(method, path, handler)``. ``register_routes`` wraps each.
 ROUTES: tuple[tuple[str, str, _Handler], ...] = (
+    ("GET", "/setup", _handle_setup),
+    ("POST", "/setup", _handle_setup_start),
     ("GET", "/engine", _handle_engine),
     ("POST", "/engine/provision", _handle_engine_provision),
     ("GET", "/deps", _handle_deps),

@@ -1,4 +1,4 @@
-"""A failed engine install names its cause in the outcome, the audit row and ``GET /engine``.
+"""A failed engine install names its cause in the outcome, the audit row and ``GET /setup``.
 
 Each failing step appends its cause to the provisioning log, and ``install_engine``
 then appends a consequence line ("keeping the existing one"). The cause is the last
@@ -19,7 +19,7 @@ from unittest import mock
 import pytest
 from aiohttp.test_utils import make_mocked_request
 
-from backend import engine, engine_source, provision, routes
+from backend import engine, engine_source, provision, routes, setup
 
 _UV_ERROR = (
     "error: Distribution `pywin32==311 @ registry+https://pypi.org/simple` can't be "
@@ -110,7 +110,7 @@ def test_a_failed_provision_names_the_failing_step(ladder: Path, case: str) -> N
         stack.enter_context(mock.patch.object(provision, "_run", side_effect=uv_results))
         if case == "uv missing":
             stack.enter_context(mock.patch.object(provision, "resolve_uv", return_value=None))
-        outcome = provision.provision()
+        outcome = provision.provision_engine()
     assert outcome.ok is False
     assert outcome.error.startswith(cause)
     assert engine_source.BUILD_FAILED not in outcome.error
@@ -119,16 +119,19 @@ def test_a_failed_provision_names_the_failing_step(ladder: Path, case: str) -> N
 
 def test_a_missing_venv_after_a_pinned_tree_names_its_cause(ladder: Path) -> None:
     with mock.patch.object(provision, "_ensure_engine", return_value=True):
-        outcome = provision.provision()
+        outcome = provision.provision_engine()
     assert outcome.ok is False
     assert outcome.error == "the engine checkout has no mcp-local directory"
 
 
 def test_an_os_error_during_install_names_its_cause(ladder: Path) -> None:
-    with _fetch(_engine_tar()), mock.patch.object(
-        engine_source, "write_source_marker", side_effect=PermissionError("read-only volume")
+    with (
+        _fetch(_engine_tar()),
+        mock.patch.object(
+            engine_source, "write_source_marker", side_effect=PermissionError("read-only volume")
+        ),
     ):
-        outcome = provision.provision()
+        outcome = provision.provision_engine()
     assert outcome.ok is False
     assert outcome.error == "engine install failed: read-only volume"
 
@@ -140,7 +143,7 @@ def test_a_failed_rollback_reports_where_the_previous_engine_is(ladder: Path) ->
         mock.patch.object(provision, "_run", side_effect=[(0, ""), (0, ""), (1, "relink boom")]),
         mock.patch.object(engine_source, "_restore_previous", return_value=False),
     ):
-        outcome = provision.provision()
+        outcome = provision.provision_engine()
     assert outcome.ok is False
     assert outcome.error.startswith(
         "engine install failed: the previous engine could not be restored"
@@ -152,109 +155,120 @@ def test_a_successful_provision_has_no_error(ladder: Path) -> None:
         mock.patch.object(provision, "_ensure_engine", return_value=True),
         mock.patch.object(provision, "_venv_ready", return_value=True),
         mock.patch.object(provision, "_current_tag", return_value="v0.3.8"),
-        mock.patch("backend.preview_tools.install_pdftoppm", return_value=(True, "ready")),
         mock.patch("backend.engine.scan_new_templates", return_value=[]),
     ):
-        outcome = provision.provision()
+        outcome = provision.provision_engine()
     assert outcome.ok is True
     assert outcome.error == ""
 
 
-@pytest.fixture
-def engine_state(monkeypatch: pytest.MonkeyPatch) -> engine.ProvisionState:
-    state = engine.ProvisionState()
-    monkeypatch.setattr(routes, "_engine_state", state)
-    return state
+def _run_engine_step() -> dict:
+    """Run the setup's engine step alone through the real runner; its ``GET /setup`` view."""
+    with mock.patch.dict(
+        setup._STEPS,
+        {
+            step: (setup._STEPS[step][0] if step == "engine" else _skip, lambda state, **_: False)
+            for step in setup._STEPS
+        },
+    ):
+        assert setup.try_start()
+        setup.run()
+    return next(s for s in setup.snapshot()["steps"] if s["id"] == "engine")
+
+
+def _skip(state, *, force_icons: bool) -> setup.StepOutcome:
+    del state, force_icons
+    return setup.StepOutcome(setup.ss.DONE)
 
 
 def _get_engine() -> dict:
-    with mock.patch.object(engine, "engine_status", return_value={"ready": False}):
-        resp = asyncio.run(routes._handle_engine(make_mocked_request("GET", "/engine")))
+    resp = asyncio.run(routes._handle_engine(make_mocked_request("GET", "/engine")))
     return json.loads(resp.body)["provision"]
 
 
-def test_the_failed_audit_row_and_the_engine_status_carry_the_cause(
-    ladder: Path, engine_state, app_ctx, caplog: pytest.LogCaptureFixture
+def test_the_failed_audit_row_and_the_setup_status_carry_the_cause(
+    ladder: Path, app_ctx, caplog: pytest.LogCaptureFixture
 ) -> None:
     caplog.set_level(logging.WARNING, logger="kirocrew.app.pptx-maker")
     with (
         _fetch(_engine_tar()),
         mock.patch.object(provision, "_run", side_effect=[(2, _UV_RESOLVE_OUTPUT)]),
     ):
-        routes._run_provision()
+        served = _run_engine_step()
 
     failed = [row for row in app_ctx.audit.rows if row["outcome"] == "failed"]
     assert len(failed) == 1
-    assert failed[0]["operation"] == "pptx-maker.engine_provision"
+    assert failed[0]["operation"] == "pptx-maker.setup"
+    assert failed[0]["resources"] == "engine"
     assert "pywin32==311" in failed[0]["error"]
     assert any("pywin32==311" in r.getMessage() for r in caplog.records)
 
-    served = _get_engine()
     assert served["state"] == "error"
     assert "can't be installed" in served["error"]
+    engine_view = _get_engine()
+    assert engine_view["state"] == "error"
+    assert "can't be installed" in engine_view["error"]
 
 
-def test_a_successful_run_serves_no_error(engine_state, app_ctx) -> None:
+def test_a_successful_run_serves_no_error(app_ctx) -> None:
     outcome = provision.ProvisionOutcome(ok=True, log="engine ready", engine_tag="v0.3.8")
-    with mock.patch.object(provision, "provision", return_value=outcome):
-        routes._run_provision()
+    with mock.patch.object(provision, "provision_engine", return_value=outcome):
+        served = _run_engine_step()
+    assert served["state"] == "done"
+    assert served["error"] == ""
     assert app_ctx.audit.rows[-1]["outcome"] == "ok"
-    assert app_ctx.audit.rows[-1]["error"] == ""
-    assert _get_engine()["error"] == ""
 
 
-def test_a_raised_provision_serves_its_exception(engine_state, app_ctx) -> None:
-    with mock.patch.object(provision, "provision", side_effect=RuntimeError("no sandbox")):
-        routes._run_provision()
-    assert app_ctx.audit.rows[-1]["error"] == "no sandbox"
-    assert _get_engine()["error"] == "no sandbox"
+def test_a_raised_provision_serves_its_exception(app_ctx) -> None:
+    with mock.patch.object(provision, "provision_engine", side_effect=RuntimeError("no sandbox")):
+        served = _run_engine_step()
+    assert served["error"] == "RuntimeError: no sandbox"
+    assert app_ctx.audit.rows[-1]["error"] == "RuntimeError: no sandbox"
 
 
-def test_a_long_error_is_served_as_its_tail(engine_state) -> None:
-    engine_state.state = "error"
-    engine_state.error = "dependency resolve failed: " + "x" * engine.LOG_TAIL_CHARS + "hint: end"
-    served = _get_engine()["error"]
-    assert len(served) == engine.LOG_TAIL_CHARS
+def test_a_long_error_is_served_as_its_tail(app_ctx) -> None:
+    cause = "dependency resolve failed: " + "x" * (2 * setup.ss.ERROR_TAIL_CHARS) + "hint: end"
+    outcome = provision.ProvisionOutcome(ok=False, log=cause, error=cause)
+    with mock.patch.object(provision, "provision_engine", return_value=outcome):
+        served = _run_engine_step()["error"]
+    assert len(served) == setup.ss.ERROR_TAIL_CHARS
     assert served.endswith("hint: end")
 
 
-def test_a_new_run_clears_the_previous_error(engine_state) -> None:
-    engine_state.state = "error"
-    engine_state.error = "dependency resolve failed: boom"
-    request = make_mocked_request("POST", "/engine/provision")
-    request["app"] = "pptx-maker"
-    with mock.patch.object(routes, "_run_in_background", side_effect=lambda coro: coro.close()):
-        resp = asyncio.run(routes._handle_engine_provision(request))
-    assert resp.status == 202
-    assert engine_state.state == "running"
-    assert engine_state.error == ""
+def test_a_new_run_clears_the_previous_error(app_ctx) -> None:
+    failing = provision.ProvisionOutcome(
+        ok=False, log="boom", error="dependency resolve failed: boom"
+    )
+    with mock.patch.object(provision, "provision_engine", return_value=failing):
+        assert _run_engine_step()["state"] == "error"
+    passing = provision.ProvisionOutcome(ok=True, log="ok", engine_tag="v0.3.8")
+    with mock.patch.object(provision, "provision_engine", return_value=passing):
+        served = _run_engine_step()
+    assert served["state"] == "done"
+    assert served["error"] == ""
 
 
-def test_the_warning_for_a_long_failure_is_its_tail(
-    engine_state, caplog: pytest.LogCaptureFixture
-) -> None:
+def test_the_warning_for_a_long_failure_is_its_tail(caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level(logging.WARNING, logger="kirocrew.app.pptx-maker")
     cause = "dependency resolve failed: " + "x" * (3 * engine.LOG_TAIL_CHARS) + "hint: end"
     outcome = provision.ProvisionOutcome(ok=False, log=cause, error=cause)
-    with mock.patch.object(provision, "provision", return_value=outcome):
-        routes._run_provision()
-    (record,) = [r for r in caplog.records if "provisioning failed" in r.getMessage()]
+    with mock.patch.object(provision, "provision_engine", return_value=outcome):
+        _run_engine_step()
+    (record,) = [r for r in caplog.records if "setup step engine failed" in r.getMessage()]
     assert record.getMessage().endswith("hint: end")
     assert len(record.getMessage()) < 2 * engine.LOG_TAIL_CHARS
 
 
-def test_a_uv_preamble_does_not_push_the_cause_past_the_audit_cut(
-    ladder: Path, engine_state, app_ctx
-) -> None:
+def test_a_uv_preamble_does_not_push_the_cause_past_the_audit_cut(ladder: Path, app_ctx) -> None:
     with (
         _fetch(_engine_tar()),
         mock.patch.object(provision, "_run", side_effect=[(2, _UV_PATH_PREAMBLE + _UV_ERROR)]),
     ):
-        routes._run_provision()
+        served = _run_engine_step()
     (failed,) = [row for row in app_ctx.audit.rows if row["outcome"] == "failed"]
     assert failed["error"].startswith("dependency resolve failed: error: Distribution")
     assert "pywin32==311" in failed["error"]
-    assert "Using CPython 3.12.16 interpreter at" in engine_state.log
+    assert "Using CPython 3.12.16 interpreter at" in served["log"]
 
 
 @pytest.mark.parametrize(

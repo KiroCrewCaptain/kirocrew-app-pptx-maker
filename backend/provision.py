@@ -24,7 +24,8 @@ placeholder means and how a value is escaped), pinned by the tests, and the
 templates spell the engine and preview-tool paths out from ``{APP_DATA}`` exactly
 as :mod:`.paths` derives them.
 
-Provisioning is user-triggered (``POST /engine/provision``) and idempotent.
+Provisioning is user-triggered (the setup's ``engine`` step, ``POST /setup``) and
+idempotent.
 
 Everything here is BLOCKING (network, uv, file copies) and runs on the subprocess
 executor via ``routes.off_loop`` — never on the gateway event loop.
@@ -41,7 +42,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import engine, engine_source, paths
+from . import _host, engine, engine_source, paths
 from ._fs import atomic_write
 from ._host import resolve_uv as _shared_resolve_uv
 from ._host import run_sandboxed, template_host_path, template_uv_bin
@@ -108,6 +109,15 @@ _AGENTS_SUBDIR = "agents"
 
 # Max captured log characters handed back to the UI.
 LOG_TAIL_CHARS = 4000
+
+#: Why there is no ``uv``, and the fix. It ships with Kiro Crew as a Python
+#: dependency, so this means the install is incomplete.
+UV_MISSING = (
+    "`uv` could not be found. It ships with Kiro Crew as a Python "
+    "dependency, so this usually means the install is incomplete — "
+    "reinstall with `pip install --force-reinstall uv`, or install uv "
+    "yourself and put it on PATH."
+)
 
 
 @dataclass
@@ -340,15 +350,29 @@ class _Disabled(Exception):
 
 
 def _venv_ready(engine_root: Path) -> bool:
-    """True when *engine_root* already carries a built venv.
+    """True when *engine_root* carries a built venv that can still start.
 
     Root-parameterized rather than reading ``paths.engine_python()``, so it can ask
-    the same question of a STAGED tree as of the live one. Same probe
-    ``engine.engine_status`` reports to the provisioning banner. The layout itself
-    comes from ``paths.venv_python`` so this probe cannot disagree with the
-    interpreter the install step actually writes.
+    the same question of a STAGED tree as of the live one. The interpreter file is
+    not enough: a venv whose base interpreter moved (a desktop update, a relocated
+    app bundle) keeps every file and starts none, so the base it names must still
+    be there too (:func:`.engine.venv_fingerprint`).
     """
-    return paths.venv_python(engine_root).is_file()
+    return paths.venv_python(engine_root).is_file() and (
+        engine.venv_fingerprint(engine_root) is not None
+    )
+
+
+def _discard_venv(engine_root: Path, log: list[str]) -> bool:
+    """Remove *engine_root*'s venv so the next build starts clean. ``False`` when it stays."""
+    venv = engine_root / "mcp-local" / ".venv"
+    if not venv.exists():
+        return True
+    log.append("removing the engine environment so it can be rebuilt…")
+    if _host.rmtree_force(venv):
+        return True
+    log.append(f"the engine environment at {venv} could not be removed")
+    return False
 
 
 def _ensure_venv(engine_root: Path, log: list[str], uv_bin: str) -> bool:
@@ -517,13 +541,15 @@ def _seed_deck_root(log: list[str]) -> None:
         log.append(f"deck output directory could not be set: {exc}")
 
 
-def provision() -> ProvisionOutcome:
-    """Provision the engine and its managed preview tool.
+def provision_engine(*, rebuild_venv: bool = False) -> ProvisionOutcome:
+    """Provision the engine: ``uv``, the verified engine tree, its venv, the deck folder.
 
-    Idempotent. Safe to re-run: the engine tree is re-fetched only if it does not
-    already match the pin, and the venv is rebuilt only when it is missing.
+    The setup's ``engine`` step (:mod:`.setup`). Idempotent: the engine tree is
+    re-fetched only if it does not already match the pin, and the venv is rebuilt
+    only when it is missing or cannot start, or when *rebuild_venv* asks for it
+    (the setup asks after the verify step failed on this venv).
 
-    BLOCKING — call through ``routes.off_loop``.
+    BLOCKING — the setup runner calls it on its worker thread.
     """
     log: list[str] = []
     engine_root = paths.engine_root()
@@ -533,50 +559,29 @@ def provision() -> ProvisionOutcome:
     # not used) so the message is actionable rather than a guess.
     uv_bin = resolve_uv()
     if uv_bin is None:
-        log.append(
-            "`uv` could not be found. It ships with Kiro Crew as a Python "
-            "dependency, so this usually means the install is incomplete — "
-            "reinstall with `pip install --force-reinstall uv`, or install uv "
-            "yourself and put it on PATH."
-        )
+        log.append(UV_MISSING)
         return _failed(log)
 
-    # ONE call: `_ensure_engine` now builds the venv inside the staged tree before
+    # ONE call: `_ensure_engine` builds the venv inside the staged tree before
     # swapping it in (see its comment), so a second `_ensure_venv` here would
     # re-resolve the same dependencies against the live tree for no benefit.
     if not _ensure_engine(engine_root, log, uv_bin):
         return _failed(log)
     # An already-pinned tree short-circuits the fetch, so its venv may predate this
-    # install (or a user may have removed it). Build it if it is not there.
-    if not _venv_ready(engine_root):
+    # install, have lost its base interpreter, or have failed the verify step.
+    # Rebuild it from a clean directory in each case: uv would otherwise keep a venv
+    # whose interpreter it cannot start.
+    if rebuild_venv or not _venv_ready(engine_root):
+        if not _discard_venv(engine_root, log):
+            return _failed(log)
         if not _ensure_venv(engine_root, log, uv_bin):
             return _failed(log)
 
-    # The managed `pdftoppm` launcher. It runs the engine venv's own `pypdfium2`,
-    # so it only becomes installable once the venv above exists, and this is the
-    # step the user already triggers to make the app usable. Keeping it off a
-    # `/deps/install` route also preserves the app's rule that no browser request
-    # installs a system package.
-    #
-    # The agents' MCP server `PATH` names the managed directory whether or not it
-    # exists (`mcp_tools_path()`), so the launcher written here reaches the engine's
-    # MCP server at its next start.
-    #
-    # Best effort: without it the deck still builds, only the thumbnails are
-    # missing, so a failure is reported and does not fail provisioning.
-    try:
-        from . import preview_tools
-
-        tool_ok, tool_msg = preview_tools.install_pdftoppm()
-        log.append(tool_msg if tool_ok else f"pdftoppm could not be installed: {tool_msg}")
-    except Exception as exc:  # noqa: BLE001 - provisioning must report, not raise
-        log.append(f"pdftoppm setup skipped: {exc}")
-
     # Nothing is registered or rendered here: the gateway registers the agents and
     # the skill on enable and at start, rendering the templates itself (see the
-    # module docstring). A provisioning job registering mid-run could also race a
-    # disable the operator made while it ran, recreating resources the disable had
-    # just removed.
+    # module docstring). The templates name the engine and the managed tool dir by
+    # path whether or not they exist yet, so the agents need no re-registration
+    # once this has run.
 
     _seed_deck_root(log)
 

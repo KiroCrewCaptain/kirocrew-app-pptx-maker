@@ -1,0 +1,479 @@
+"""The icon packs: pinned archives, the engine's own scripts, and a safe replace.
+
+``tests/fixtures/engine-scripts/`` holds the engine's two icon scripts byte for byte
+as they are at the pinned engine commit (MIT-0, see ATTRIBUTION.md), so the fixed
+snippets that feed them a verified local archive are run against the real scripts
+here, through the same sandboxed-run seam as in the gateway (the fake host runs the
+argv unwrapped). An engine bump that changes either script must update the fixture,
+and this test then says whether the snippets still fit.
+
+The replace is the #42577 class: the previous pack is set aside, the new one renamed
+in, and only then is the set-aside copy removed, so a file another program holds open
+can never leave a pack half deleted.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import shutil
+import sys
+import tarfile
+import zipfile
+from pathlib import Path
+from unittest import mock
+
+import pytest
+
+from backend import _host, engine, icon_packs, paths
+from fakehost import SandboxUnavailableError as HostRefusal
+
+FIXTURE_SCRIPTS = Path(__file__).resolve().parent / "fixtures" / "engine-scripts"
+
+#: The two scripts' digests at the pinned engine commit; a change is an engine bump.
+_FIXTURE_DIGESTS = {
+    "download_aws_icons.py": "ec144f6864cc9e4ef37b17e639391aa9d273ba275c0962ba0a59f56e710dbd5f",
+    "download_material_icons.py": "06354873a71b780ee57f4fc1cab927e14f624dc174a814c21cdc98637c9609fb",
+}
+
+
+@pytest.fixture
+def engine_tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """An engine skill tree holding the real icon scripts, run by this interpreter."""
+    skill = tmp_path / "engine" / "skill"
+    shutil.copytree(FIXTURE_SCRIPTS, skill / "scripts")
+    mcp = tmp_path / "engine" / "mcp-local"
+    mcp.mkdir(parents=True)
+    monkeypatch.setattr(paths, "engine_skill_dir", lambda: skill)
+    monkeypatch.setattr(paths, "engine_mcp_dir", lambda: mcp)
+    monkeypatch.setattr(paths, "engine_python", lambda: Path(sys.executable))
+    return skill
+
+
+def _aws_zip(path: Path) -> Path:
+    with zipfile.ZipFile(path, "w") as bundle:
+        bundle.writestr(
+            "Architecture-Service-Icons_01302026/Arch_Compute/48/Arch_AWS-Lambda_48.svg", "<svg/>"
+        )
+        bundle.writestr(
+            "Resource-Icons_01302026/Res_Storage/Res_Amazon-Simple-Storage-Service_Bucket_48.svg",
+            "<svg/>",
+        )
+        bundle.writestr("Architecture-Group-Icons_01302026/AWS-Cloud-logo_32.svg", "<svg/>")
+        bundle.writestr(
+            "Architecture-Service-Icons_01302026/Arch_Compute/64/Arch_AWS-Lambda_64.svg", "x"
+        )
+        bundle.writestr("__MACOSX/._Arch_AWS-Lambda_48.svg", "junk")
+    return path
+
+
+def _tar_member(tar: tarfile.TarFile, name: str, data: bytes = b"<svg/>", **kw) -> None:
+    info = tarfile.TarInfo(name)
+    info.size = len(data)
+    for key, value in kw.items():
+        setattr(info, key, value)
+    tar.addfile(info, io.BytesIO(data))
+
+
+def _material_tgz(path: Path) -> Path:
+    with tarfile.open(path, "w:gz") as tar:
+        _tar_member(tar, "package/outlined/search.svg")
+        _tar_member(tar, "package/outlined/arrow_back-fill.svg")
+        _tar_member(tar, "package/rounded/search.svg")
+        _tar_member(tar, "package/outlined/Not_Allowed.svg")
+        _tar_member(tar, "package/outlined/../../escape.svg")
+        _tar_member(tar, "package/outlined/huge.svg", b"x" * ((1 << 20) + 1))
+        link = tarfile.TarInfo("package/outlined/link.svg")
+        link.type = tarfile.SYMTYPE
+        link.linkname = "/etc/passwd"
+        tar.addfile(link)
+        _tar_member(tar, "package/LICENSE", b"Apache")
+    return path
+
+
+class TestTheEnginesScripts:
+    def test_the_fixtures_are_the_pinned_engines_scripts(self) -> None:
+        for name, digest in _FIXTURE_DIGESTS.items():
+            assert hashlib.sha256((FIXTURE_SCRIPTS / name).read_bytes()).hexdigest() == digest
+
+    def test_the_aws_pack_is_built_by_the_engines_script_from_the_local_zip(
+        self, engine_tree: Path, tmp_path: Path, fake_host
+    ) -> None:
+        archive = _aws_zip(tmp_path / "aws.zip")
+        pack, error = icon_packs.build_pack("aws", archive)
+        assert error == "" and pack is not None, error
+        manifest = json.loads((pack / "manifest.json").read_text(encoding="utf-8"))
+        assert manifest["source"] == "aws"
+        assert sorted(i["file"] for i in manifest["icons"]) == [
+            "AWS-Cloud-logo_32.svg",
+            "Arch_AWS-Lambda_48.svg",
+            "Res_Amazon-Simple-Storage-Service_Bucket_48.svg",
+        ]
+        lam = next(i for i in manifest["icons"] if i["file"] == "Arch_AWS-Lambda_48.svg")
+        assert "lambda" in lam["tags"] and lam["type"] == "service"
+        # Through the gateway's sandboxed run, in strict mode, with the engine venv.
+        (call,) = fake_host.sandbox.calls
+        assert call.mode == "strict" and call.argv[:2] == [sys.executable, "-c"]
+        assert call.argv[2] == icon_packs._AWS_SNIPPET
+
+    def test_the_material_pack_needs_no_git_and_takes_only_outlined_svgs(
+        self, engine_tree: Path, tmp_path: Path, fake_host
+    ) -> None:
+        archive = _material_tgz(tmp_path / "material.tgz")
+        pack, error = icon_packs.build_pack("material", archive)
+        assert error == "" and pack is not None, error
+        manifest = json.loads((pack / "manifest.json").read_text(encoding="utf-8"))
+        assert manifest["source"] == "material"
+        assert sorted(i["file"] for i in manifest["icons"]) == ["arrow_back-fill.svg", "search.svg"]
+        assert sorted(p.name for p in pack.iterdir()) == [
+            "arrow_back-fill.svg",
+            "manifest.json",
+            "search.svg",
+        ]
+        assert not (tmp_path / "escape.svg").exists()
+        # One child, the fixed snippet: the script's `git` calls are answered locally.
+        (call,) = fake_host.sandbox.calls
+        assert call.argv[2] == icon_packs._MATERIAL_SNIPPET
+
+    def test_a_failed_build_keeps_the_scripts_own_output(
+        self, engine_tree: Path, tmp_path: Path
+    ) -> None:
+        bad = tmp_path / "aws.zip"
+        bad.write_bytes(b"not a zip")
+        pack, error = icon_packs.build_pack("aws", bad)
+        assert pack is None
+        assert "the aws icon build failed (exit 1)" in error
+        assert "BadZipFile" in error
+
+    def test_the_material_stand_in_refuses_any_other_command(
+        self, engine_tree: Path, tmp_path: Path
+    ) -> None:
+        script = engine_tree / "scripts" / "download_material_icons.py"
+        script.write_text(
+            "import subprocess\n"
+            "SVG_SUBDIR = 'svg'\n"
+            "ASSETS_DIR = None\n"
+            "def main():\n"
+            "    subprocess.run(['curl', 'https://example.invalid'])\n",
+            encoding="utf-8",
+        )
+        pack, error = icon_packs.build_pack("material", _material_tgz(tmp_path / "m.tgz"))
+        assert pack is None
+        assert "unexpected command" in error
+
+    def test_a_sandbox_refusal_reaches_the_caller(
+        self, engine_tree: Path, tmp_path: Path, fake_host
+    ) -> None:
+        fake_host.sandbox.refuse = HostRefusal("no backend", kind="no_backend")
+        with pytest.raises(_host.SandboxUnavailableError):
+            icon_packs.build_pack("aws", _aws_zip(tmp_path / "aws.zip"))
+
+
+class TestArchives:
+    def test_each_archive_is_pinned_by_digest_and_length(self) -> None:
+        assert set(icon_packs.ARCHIVES) == set(icon_packs.SOURCES) == {"aws", "material"}
+        for archive in icon_packs.ARCHIVES.values():
+            assert archive.url.startswith("https://")
+            assert len(archive.sha256) == 64 and int(archive.sha256, 16) >= 0
+            assert archive.size > 0
+        assert icon_packs.ARCHIVES["material"].url.startswith(
+            "https://registry.npmjs.org/@material-symbols/svg-400/-/svg-400-"
+        )
+
+    def test_a_missing_archive_comes_through_the_verified_download(self, app_ctx) -> None:
+        log: list[str] = []
+        archive = icon_packs.ARCHIVES["material"]
+        with mock.patch.object(_host, "verified_download", return_value=(True, "")) as fetch:
+            path, error = icon_packs.fetch_archive("material", log)
+        assert error == ""
+        assert path == icon_packs.archive_dir() / archive.filename
+        fetch.assert_called_once_with(path, archive.url, sha256=archive.sha256, size=archive.size)
+
+    def test_a_verified_archive_already_on_disk_is_reused(self, monkeypatch, app_ctx) -> None:
+        data = b"pinned bytes"
+        pinned = icon_packs.IconArchive(
+            "https://example.invalid/a.zip", hashlib.sha256(data).hexdigest(), len(data), "a.zip"
+        )
+        monkeypatch.setitem(icon_packs.ARCHIVES, "aws", pinned)
+        icon_packs.archive_dir().mkdir(parents=True)
+        (icon_packs.archive_dir() / "a.zip").write_bytes(data)
+        with mock.patch.object(_host, "verified_download") as fetch:
+            path, error = icon_packs.fetch_archive("aws", [])
+        assert error == "" and path is not None
+        fetch.assert_not_called()
+
+    def test_a_corrupt_archive_on_disk_is_fetched_again(self, monkeypatch, app_ctx) -> None:
+        data = b"pinned bytes"
+        pinned = icon_packs.IconArchive(
+            "https://example.invalid/a.zip", hashlib.sha256(data).hexdigest(), len(data), "a.zip"
+        )
+        monkeypatch.setitem(icon_packs.ARCHIVES, "aws", pinned)
+        icon_packs.archive_dir().mkdir(parents=True)
+        (icon_packs.archive_dir() / "a.zip").write_bytes(b"tampered!!!!")
+        with mock.patch.object(_host, "verified_download", return_value=(True, "")) as fetch:
+            icon_packs.fetch_archive("aws", [])
+        fetch.assert_called_once()
+        assert not (icon_packs.archive_dir() / "a.zip").exists()
+
+    def test_a_refused_download_says_why(self, app_ctx) -> None:
+        with mock.patch.object(
+            _host,
+            "verified_download",
+            return_value=(False, "HTTPS download failed: URLError from https://registry.npmjs.org"),
+        ):
+            path, error = icon_packs.fetch_archive("material", [])
+        assert path is None
+        assert error == (
+            "the material icon download was refused: "
+            "HTTPS download failed: URLError from https://registry.npmjs.org"
+        )
+
+
+class TestProvisionedMarker:
+    """Icon packs are keyed on the engine tag and gated on the pack's manifest
+    actually existing, so an interrupted download cannot read as 'done'."""
+
+    def _marker(self, target: Path, data: object) -> None:
+        (target / engine.ICON_MARKER_FILENAME).write_text(json.dumps(data), encoding="utf-8")
+
+    def _pack(self, target: Path, source: str) -> None:
+        (target / source).mkdir(parents=True, exist_ok=True)
+        (target / source / "manifest.json").write_text("{}", encoding="utf-8")
+
+    def test_no_or_corrupt_marker_means_nothing_is_provisioned(self, tmp_path: Path) -> None:
+        assert icon_packs.provisioned(tmp_path, "v1") == {}
+        (tmp_path / engine.ICON_MARKER_FILENAME).write_text("{not json", encoding="utf-8")
+        assert icon_packs.provisioned(tmp_path, "v1") == {}
+
+    def test_a_marker_from_another_engine_version_is_ignored(self, tmp_path: Path) -> None:
+        for source in icon_packs.SOURCES:
+            self._pack(tmp_path, source)
+        self._marker(tmp_path, {"tag": "v0.0.1", "sources": {s: True for s in icon_packs.SOURCES}})
+        assert icon_packs.provisioned(tmp_path, "v0.3.8") == {}
+
+    def test_a_marker_without_the_pack_on_disk_is_not_done(self, tmp_path: Path) -> None:
+        self._marker(tmp_path, {"tag": "v1", "sources": {s: True for s in icon_packs.SOURCES}})
+        assert icon_packs.provisioned(tmp_path, "v1") == {}
+
+    def test_a_matching_marker_with_the_pack_present_is_done(self, tmp_path: Path) -> None:
+        for source in icon_packs.SOURCES:
+            self._pack(tmp_path, source)
+        icon_packs.write_marker(tmp_path, "v1", {s: True for s in icon_packs.SOURCES})
+        assert set(icon_packs.provisioned(tmp_path, "v1")) == set(icon_packs.SOURCES)
+
+    def test_a_malformed_marker_is_ignored(self, tmp_path: Path) -> None:
+        self._marker(tmp_path, [1, 2])
+        assert icon_packs.provisioned(tmp_path, "v1") == {}
+        self._marker(tmp_path, {"tag": "v1", "sources": "all"})
+        assert icon_packs.provisioned(tmp_path, "v1") == {}
+
+
+def _generated(tmp_path: Path, *names: str) -> Path:
+    generated = tmp_path / "build" / "aws"
+    generated.mkdir(parents=True)
+    (generated / "manifest.json").write_text("{}", encoding="utf-8")
+    for name in names:
+        (generated / name).write_text("new", encoding="utf-8")
+    return generated
+
+
+def _previous(destination: Path, *names: str) -> None:
+    destination.mkdir(parents=True)
+    for name in names:
+        (destination / name).write_text("old", encoding="utf-8")
+
+
+class TestRelocatePack:
+    def test_moves_the_generated_pack_into_place(self, tmp_path: Path) -> None:
+        generated = _generated(tmp_path)
+        destination = tmp_path / "assets" / "aws"
+        destination.parent.mkdir(parents=True)
+        icon_packs.relocate_pack(generated, destination)
+        assert (destination / "manifest.json").is_file()
+        assert not generated.exists()
+
+    def test_replaces_a_previous_pack_whole(self, tmp_path: Path) -> None:
+        """A re-download must not merge into the old pack: a renamed icon would linger."""
+        destination = tmp_path / "assets" / "aws"
+        _previous(destination, "stale-icon.svg")
+        icon_packs.relocate_pack(_generated(tmp_path, "a.svg"), destination)
+        assert sorted(p.name for p in destination.iterdir()) == ["a.svg", "manifest.json"]
+        assert sorted(p.name for p in destination.parent.iterdir()) == ["aws"]
+
+    def test_leftovers_of_an_interrupted_run_are_cleared_first(self, tmp_path: Path) -> None:
+        destination = tmp_path / "assets" / "aws"
+        destination.parent.mkdir(parents=True)
+        for leftover in ("aws.new", "aws.old.deadbeef"):
+            (destination.parent / leftover).mkdir()
+            (destination.parent / leftover / "junk").write_text("x", encoding="utf-8")
+        icon_packs.relocate_pack(_generated(tmp_path), destination)
+        assert sorted(p.name for p in destination.parent.iterdir()) == ["aws"]
+        assert not (destination / "junk").exists()
+
+    def test_a_previous_pack_held_open_is_left_whole(self, tmp_path: Path) -> None:
+        """#42577: the old pack is never deleted before the new one is in place.
+
+        Windows refuses to rename a folder while another program holds a file in it
+        open. POSIX allows that rename, so the refusal is simulated at the rename the
+        app makes (after its retry), which is where Windows raises it.
+        """
+        destination = tmp_path / "assets" / "aws"
+        _previous(destination, "a.svg", "b.svg", "manifest.json", "z.svg")
+        real = _host.rename_with_retry
+
+        def held(src, dst):
+            if Path(src) == destination:
+                raise PermissionError(13, "The process cannot access the file")
+            return real(src, dst)
+
+        with mock.patch.object(_host, "rename_with_retry", side_effect=held):
+            with pytest.raises(icon_packs.PackInUse, match="in use by another program"):
+                icon_packs.relocate_pack(_generated(tmp_path, "a.svg"), destination)
+        assert sorted(p.name for p in destination.iterdir()) == [
+            "a.svg",
+            "b.svg",
+            "manifest.json",
+            "z.svg",
+        ]
+        assert all(
+            (destination / n).read_text(encoding="utf-8") == "old" for n in ("a.svg", "z.svg")
+        )
+        assert sorted(p.name for p in destination.parent.iterdir()) == ["aws"]
+
+    def test_a_new_pack_that_cannot_move_in_puts_the_previous_one_back(
+        self, tmp_path: Path
+    ) -> None:
+        destination = tmp_path / "assets" / "aws"
+        _previous(destination, "old.svg")
+        real = _host.rename_with_retry
+
+        def refuse_the_new_one(src, dst):
+            if Path(dst) == destination and Path(src).name == "aws.new":
+                raise PermissionError(13, "Access is denied")
+            return real(src, dst)
+
+        with mock.patch.object(_host, "rename_with_retry", side_effect=refuse_the_new_one):
+            with pytest.raises(OSError):
+                icon_packs.relocate_pack(_generated(tmp_path), destination)
+        assert sorted(p.name for p in destination.iterdir()) == ["old.svg"]
+        assert sorted(p.name for p in destination.parent.iterdir()) == ["aws"]
+
+    def test_a_set_aside_copy_that_cannot_be_removed_yet_does_not_fail_the_install(
+        self, tmp_path: Path
+    ) -> None:
+        destination = tmp_path / "assets" / "aws"
+        _previous(destination, "old.svg")
+        real = _host.rmtree_force
+
+        def keep_the_old_copy(path):
+            return False if ".old." in Path(path).name else real(path)
+
+        with mock.patch.object(_host, "rmtree_force", side_effect=keep_the_old_copy):
+            icon_packs.relocate_pack(_generated(tmp_path), destination)
+        assert (destination / "manifest.json").is_file()
+        # The next run clears it.
+        icon_packs.relocate_pack(_generated(tmp_path / "again"), destination)
+        assert sorted(p.name for p in destination.parent.iterdir()) == ["aws"]
+
+    def test_the_renames_wait_out_a_brief_windows_hold(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The app's own retry (a gateway below App Kit level 21): a sharing violation
+        that clears within the budget costs a short wait, not the install."""
+        from backend import _fs
+
+        monkeypatch.setattr(_fs, "_WINDOWS", True)
+        monkeypatch.setattr(_fs.time, "sleep", lambda seconds: None)
+        destination = tmp_path / "assets" / "aws"
+        _previous(destination, "old.svg")
+        real_rename = _fs.os.rename
+        held = {"left": 2}
+
+        def rename(src, dst):
+            if Path(src) == destination and held["left"]:
+                held["left"] -= 1
+                error = PermissionError(13, "The process cannot access the file")
+                error.winerror = 32  # type: ignore[attr-defined]
+                raise error
+            return real_rename(src, dst)
+
+        with mock.patch.object(_fs.os, "rename", side_effect=rename):
+            icon_packs.relocate_pack(_generated(tmp_path), destination)
+        assert held["left"] == 0
+        assert (destination / "manifest.json").is_file()
+
+
+class TestInstall:
+    @pytest.fixture
+    def target(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+        target = tmp_path / "sdpm" / "assets"
+        monkeypatch.setattr(engine, "user_config_dir", lambda: tmp_path / "sdpm")
+        monkeypatch.setattr(engine, "engine_tag", lambda: "v0.3.8")
+        return target
+
+    def _fake(
+        self, monkeypatch, tmp_path: Path, *, fail: dict[str, str] | None = None
+    ) -> list[str]:
+        built: list[str] = []
+        fail = fail or {}
+
+        def fetch(source, log):
+            if source in fail and fail[source] == "fetch":
+                return None, f"the {source} icon download was refused: timeout"
+            return tmp_path / f"{source}.archive", ""
+
+        def build(source, archive):
+            built.append(source)
+            out = tmp_path / "build" / source
+            out.mkdir(parents=True, exist_ok=True)
+            (out / "manifest.json").write_text("{}", encoding="utf-8")
+            return out, ""
+
+        monkeypatch.setattr(icon_packs, "fetch_archive", fetch)
+        monkeypatch.setattr(icon_packs, "build_pack", build)
+        return built
+
+    def test_every_pack_is_installed_and_marked(self, target, monkeypatch, tmp_path) -> None:
+        self._fake(monkeypatch, tmp_path)
+        progress: list[dict[str, str]] = []
+        outcome = icon_packs.install(force=False, log=[], on_progress=progress.append)
+        assert outcome.ok and outcome.error == ""
+        assert outcome.per_source == {"aws": "done", "material": "done"}
+        assert set(icon_packs.provisioned(target, "v0.3.8")) == {"aws", "material"}
+        assert {"aws": "running", "material": "pending"} in progress
+
+    def test_one_failed_source_does_not_cost_the_other(self, target, monkeypatch, tmp_path) -> None:
+        self._fake(monkeypatch, tmp_path, fail={"aws": "fetch"})
+        outcome = icon_packs.install(force=False, log=[], on_progress=lambda s: None)
+        assert outcome.ok is False
+        assert outcome.per_source == {"aws": "error", "material": "done"}
+        assert outcome.error == "the aws icon download was refused: timeout"
+        assert icon_packs.provisioned(target, "v0.3.8") == {"material": True}
+
+    def test_an_installed_pack_is_skipped_unless_forced(
+        self, target, monkeypatch, tmp_path
+    ) -> None:
+        built = self._fake(monkeypatch, tmp_path)
+        icon_packs.install(force=False, log=[], on_progress=lambda s: None)
+        assert built == ["aws", "material"]
+        icon_packs.install(force=False, log=[], on_progress=lambda s: None)
+        assert built == ["aws", "material"]
+        icon_packs.install(force=True, log=[], on_progress=lambda s: None)
+        assert built == ["aws", "material", "aws", "material"]
+
+    def test_a_held_pack_is_reported_as_in_use(self, target, monkeypatch, tmp_path) -> None:
+        self._fake(monkeypatch, tmp_path)
+        monkeypatch.setattr(
+            icon_packs,
+            "relocate_pack",
+            mock.Mock(side_effect=icon_packs.PackInUse(13, "the previous pack is in use")),
+        )
+        outcome = icon_packs.install(force=True, log=[], on_progress=lambda s: None)
+        assert outcome.in_use is True
+        assert "could not be replaced: the previous pack is in use" in outcome.error
+
+    def test_a_not_ready_engine_is_an_error_not_a_crash(self, monkeypatch) -> None:
+        monkeypatch.setattr(engine, "user_config_dir", lambda: None)
+        outcome = icon_packs.install(force=False, log=[], on_progress=lambda s: None)
+        assert outcome.ok is False and "not ready" in outcome.error
