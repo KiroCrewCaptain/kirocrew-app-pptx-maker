@@ -32,7 +32,9 @@ import importlib.util
 import io
 import logging
 import os
+import platform
 import shlex
+import shutil
 import stat
 import struct
 import sys
@@ -45,6 +47,7 @@ from . import _compat as platform_compat
 from . import _os_deps as os_deps
 from . import paths
 from ._fs import atomic_write
+from ._host import trusted_system_bin
 
 logger = logging.getLogger("kirocrew.app.pptx-maker")
 
@@ -65,66 +68,165 @@ _LAUNCHER_LINE_LIMIT = 260
 #: A fixed timestamp for the launcher's zip entry, so a reinstall writes the same bytes.
 _ZIP_EPOCH = (1980, 1, 1, 0, 0, 0)
 
-#: Per-OS instruction for the one tool that cannot be auto-installed. Shown by the
-#: UI verbatim; the user runs it themselves, which is the documented contract for
-#: a system package. macOS and Windows each have one conventional manager; Linux
-#: has several, so :func:`_linux_soffice_hint` decides it per host.
-_SOFFICE_HINTS = {
-    "darwin": "brew install --cask libreoffice",
-    "win32": "winget install TheDocumentFoundation.LibreOffice",
-}
+#: The page a person downloads LibreOffice from when no command fits this host.
+LIBREOFFICE_DOWNLOAD_URL = "https://www.libreoffice.org/download/download-libreoffice/"
+
+#: The LibreOffice release the Amazon Linux 2023 hint installs. AL2023 packages no
+#: LibreOffice in any enabled repository, so the hint installs the official rpm
+#: set. The archive host keeps every release at a permanent URL, so the command
+#: does not break when a newer release ships.
+_AL2023_RELEASE = "26.8.2.2"
+_AL2023_ARCHIVE = "https://downloadarchive.documentfoundation.org/libreoffice/old"
+_AL2023_ARCHES = {"x86_64": ("x86_64", "x86-64"), "aarch64": ("aarch64", "aarch64")}
+#: The system libraries the official rpm set links and does not require, so a
+#: server image lacks them and `soffice` cannot start (measured on Amazon Linux
+#: 2023: `oosplash` needs libXinerama and libX11, `soffice.bin` cairo, cups-libs,
+#: libX11-xcb and libXext; cairo brings fontconfig, freetype and libX11).
+_AL2023_RUNTIME_PACKAGES = ("cairo", "cups-libs", "libXinerama", "libX11-xcb", "libXext")
+
+#: The hint shapes the setup card localizes: a command to copy, a command an
+#: administrator must run, or a page to download from.
+HINT_COMMAND = "soffice_command"
+HINT_ADMIN = "soffice_admin"
+HINT_DOWNLOAD = "soffice_download"
 
 #: Linux hints keyed by the distribution's os-release ``ID``/``ID_LIKE`` tokens.
-_LINUX_APT_HINT = "sudo apt install libreoffice"
-_LINUX_RPM_HINT = "sudo {manager} install libreoffice"
+_LINUX_APT_COMMAND = "apt install -y libreoffice-impress"
+_LINUX_RPM_COMMAND = "{manager} install -y libreoffice"
 _APT_IDS = frozenset({"debian", "ubuntu"})
 #: The Fedora/RHEL lineage, whose manager is ``dnf``, ``yum`` or ``microdnf`` by
 #: generation and is probed per host. SUSE is absent on purpose: its manager is
 #: ``zypper``.
 _RPM_IDS = frozenset({"fedora", "rhel", "centos"})
-#: Distributions with no LibreOffice package in any enabled repo. Amazon Linux
-#: 2023 reports ``ID_LIKE=fedora``, yet ``dnf install libreoffice`` finds nothing
-#: there, so it is checked before the rpm family can claim it.
-_UNPACKAGED_IDS = frozenset({"amzn"})
+#: Amazon Linux reports ``ID_LIKE=fedora``, yet ``dnf install libreoffice`` finds
+#: nothing there, so it is checked before the rpm family can claim it.
+_AMAZON_IDS = frozenset({"amzn"})
+#: The groups whose members a stock ``sudoers`` lets run ``sudo``.
+_ADMIN_GROUPS = frozenset({"sudo", "wheel", "admin"})
+
+#: Where Homebrew puts its own ``brew``: Apple silicon, then Intel. Read, never run.
+_BREW_PATHS = ("/opt/homebrew/bin/brew", "/usr/local/bin/brew")
+
+
+def _al2023_steps(machine: str) -> tuple[str, str] | None:
+    """``(download step, install step)`` for the official rpm set on this CPU, or ``None``."""
+    arch = _AL2023_ARCHES.get(machine)
+    if arch is None:
+        return None
+    folder, label = arch
+    tarball = f"LibreOffice_{_AL2023_RELEASE}_Linux_{label}_rpm.tar.gz"
+    url = f"{_AL2023_ARCHIVE}/{_AL2023_RELEASE}/rpm/{folder}/{tarball}"
+    return (
+        f"curl -fLO {url} && tar -xzf {tarball}",
+        f"dnf install -y ./LibreOffice_{_AL2023_RELEASE}*_rpm/RPMS/*.rpm "
+        + " ".join(_AL2023_RUNTIME_PACKAGES),
+    )
+
+
+def _privilege() -> str:
+    """``"root"``, ``"sudo"`` or ``"none"``: how this user can install a system package.
+
+    Read-only: the effective uid, whether a ``sudo`` binary exists in a system
+    directory, and whether this user is in a group a stock ``sudoers`` admits.
+    ``sudo`` itself is never run (a probe would log a failed authentication).
+    """
+    geteuid = getattr(os, "geteuid", None)
+    if callable(geteuid) and geteuid() == 0:
+        return "root"
+    if not (trusted_system_bin("sudo") or os.path.isfile("/usr/bin/sudo")):
+        return "none"
+    try:
+        import grp
+
+        names = {grp.getgrgid(gid).gr_name for gid in os.getgroups()}
+    except (ImportError, KeyError, OSError):
+        return "none"
+    return "sudo" if names & _ADMIN_GROUPS else "none"
+
+
+def _system_package_hint(install: str, download: str = "") -> dict[str, str]:
+    """A hint whose *install* step adds a system package, worded for this user.
+
+    Only the install step is privileged: ``sudo`` goes before it and nothing else,
+    and root needs no ``sudo`` at all. A user who cannot run ``sudo`` gets the same
+    command under the administrator wording, never an instruction they cannot follow.
+    """
+    privilege = _privilege()
+    step = install if privilege == "root" else f"sudo {install}"
+    command = f"{download} && {step}" if download else step
+    return {"code": HINT_ADMIN if privilege == "none" else HINT_COMMAND, "command": command}
 
 
 @lru_cache(maxsize=1)
-def _linux_soffice_hint() -> str | None:
-    """Cached: the distribution does not change under a running process, and one
-    caller asks from the event loop.
+def _linux_soffice_hint() -> dict[str, str]:
+    """Cached: the distribution does not change under a running process.
 
     The command names only what this host has: the apt family by lineage, the rpm
     family by the manager :func:`os_deps.rpm_package_manager` finds (the probe the
-    browser installer uses). Any other distribution, SUSE included, gets ``None``,
-    as in the browser installer.
+    browser installer uses), Amazon Linux 2023 by the official rpm set. Any other
+    distribution, SUSE included, is pointed at the download page.
     """
     ids = os_deps.os_release_ids()
-    if ids & _UNPACKAGED_IDS:
-        return None
+    if ids & _AMAZON_IDS:
+        steps = (
+            _al2023_steps(platform.machine().lower())
+            if os_deps.os_release_version() == "2023"
+            else None
+        )
+        if steps:
+            download, install = steps
+            return _system_package_hint(install, download)
+        return {"code": HINT_DOWNLOAD, "url": LIBREOFFICE_DOWNLOAD_URL}
     if ids & _APT_IDS:
-        return _LINUX_APT_HINT
+        return _system_package_hint(_LINUX_APT_COMMAND)
     if ids & _RPM_IDS:
         manager = os_deps.rpm_package_manager()
-        return _LINUX_RPM_HINT.format(manager=manager) if manager else None
-    return None
+        if manager:
+            return _system_package_hint(_LINUX_RPM_COMMAND.format(manager=manager))
+    return {"code": HINT_DOWNLOAD, "url": LIBREOFFICE_DOWNLOAD_URL}
+
+
+def soffice_hint_for_host() -> dict[str, str]:
+    """How to install LibreOffice on this host: ``{"code", "command" or "url"}``.
+
+    Returned as data for the setup card to display with a copy button, never
+    executed here: running a package manager on the operator's behalf from a
+    browser request is the host mutation this app refuses.
+
+    * macOS: ``brew install --cask libreoffice`` when Homebrew is installed, else
+      the download page (the ``.dmg`` lands in ``/Applications``, where the setup
+      finds it).
+    * Windows: ``winget`` when it is installed, else the download page.
+    * Linux: the distribution's own package where it has one, the official rpm set
+      on Amazon Linux 2023, the download page elsewhere. A user who cannot run
+      ``sudo`` is told the command needs an administrator, not to run it.
+    """
+    if sys.platform.startswith("linux"):
+        return dict(_linux_soffice_hint())
+    if sys.platform == "darwin":
+        if any(os.path.isfile(path) for path in _BREW_PATHS):
+            return {"code": HINT_COMMAND, "command": "brew install --cask libreoffice"}
+        return {"code": HINT_DOWNLOAD, "url": LIBREOFFICE_DOWNLOAD_URL}
+    if sys.platform == "win32":
+        if shutil.which("winget"):
+            return {
+                "code": HINT_COMMAND,
+                "command": "winget install --id TheDocumentFoundation.LibreOffice -e",
+            }
+        return {"code": HINT_DOWNLOAD, "url": LIBREOFFICE_DOWNLOAD_URL}
+    return {"code": HINT_DOWNLOAD, "url": LIBREOFFICE_DOWNLOAD_URL}
 
 
 def soffice_hint() -> str | None:
-    """The install command for LibreOffice on this host, or ``None``.
+    """The install command for LibreOffice this user can run, or ``None``.
 
-    Returned as data for the UI to display, never executed here: running a package
-    manager on the operator's behalf from a browser request is the host mutation
-    this app refuses.
-
-    ``None`` means there is no command to give: this distribution packages no
-    LibreOffice, Kiro Crew cannot name its package manager (SUSE, any unrecognized
-    Linux), or its rpm manager is not on ``PATH``. Every surface frames the hint as
-    "install it with:", so a guessed command that fails on its own first argument
-    or package name is worse than none.
+    The command half of :func:`soffice_hint_for_host`, for ``/deps``, which carries a
+    bare command and no wording around it. ``None`` when there is only the download
+    page, and when the command needs an administrator this user is not: handing it out
+    bare would be the ``sudo`` advice the setup card words as "ask an administrator".
     """
-    if sys.platform.startswith("linux"):
-        return _linux_soffice_hint()
-    return _SOFFICE_HINTS.get(sys.platform, "install LibreOffice for your platform")
+    hint = soffice_hint_for_host()
+    return hint.get("command") if hint.get("code") == HINT_COMMAND else None
 
 
 def _engine_python() -> Path | None:
@@ -235,8 +337,18 @@ def _windows_launcher(python: Path, shim: Path) -> tuple[bytes | None, str]:
     The launcher reads that line, runs ``"<interpreter>" "<this .exe>" <args>``,
     waits, and exits with the child's code; the interpreter runs the zip at the end
     of the ``.exe``. Nothing in it depends on the engine's Python version.
+    """
+    # `repr` spells any path as a valid Python literal, quotes and backslashes
+    # included, so the zip's source needs no escaping of its own.
+    return _windows_exe(
+        python, f"import runpy\nrunpy.run_path({str(shim)!r}, run_name='__main__')\n", "pdftoppm"
+    )
 
-    The launcher decodes the line as strict UTF-8 and reads at most
+
+def _windows_exe(python: Path, main_source: str, tool: str) -> tuple[bytes | None, str]:
+    """A ``<tool>.exe`` that runs *main_source* in *python*, or ``(None, why)``.
+
+    The launcher decodes the interpreter line as strict UTF-8 and reads at most
     :data:`_LAUNCHER_LINE_LIMIT` bytes of it, so an interpreter path that breaks
     either rule is refused here instead of installing a launcher that fails every
     run.
@@ -246,7 +358,7 @@ def _windows_launcher(python: Path, shim: Path) -> tuple[bytes | None, str]:
         return None, (
             "the Windows launcher pip ships (pip/_vendor/distlib/"
             f"{_launcher_stub_name()}) is not in this Kiro Crew install, so "
-            "pdftoppm.exe cannot be built"
+            f"{tool}.exe cannot be built"
         )
     try:
         line = f'#!"{python}"\r\n'.encode("utf-8")
@@ -254,16 +366,13 @@ def _windows_launcher(python: Path, shim: Path) -> tuple[bytes | None, str]:
         line = b""
     if not line or len(line) > _LAUNCHER_LINE_LIMIT:
         return None, (
-            "the pdftoppm launcher cannot name the engine interpreter: its path is not "
+            f"the {tool} launcher cannot name the engine interpreter: its path is not "
             f"valid UTF-8 or is longer than the {_LAUNCHER_LINE_LIMIT} bytes the "
             "launcher reads. Point KIROCREW_HOME at a shorter path."
         )
     archive = io.BytesIO()
     with zipfile.ZipFile(archive, "w") as bundle:
-        # `repr` spells any path as a valid Python literal, quotes and backslashes
-        # included, so the zip's source needs no escaping of its own.
-        source = f"import runpy\nrunpy.run_path({str(shim)!r}, run_name='__main__')\n"
-        bundle.writestr(zipfile.ZipInfo("__main__.py", date_time=_ZIP_EPOCH), source)
+        bundle.writestr(zipfile.ZipInfo("__main__.py", date_time=_ZIP_EPOCH), main_source)
     return stub + line + archive.getvalue(), ""
 
 
@@ -358,6 +467,69 @@ def install_pdftoppm() -> tuple[bool, str]:
         return False, "the pdftoppm launcher failed its post-install check"
     logger.info("pptx-maker: installed the managed pdftoppm launcher in %s", bin_dir)
     return True, "pdftoppm is ready"
+
+
+# ── the soffice launcher ────────────────────────────────────────────────────
+#
+# LibreOffice cannot be installed from here (see the module docstring), but one the
+# user installed where the engine's MCP server cannot see it — the macOS .dmg in
+# /Applications, the official Linux rpm set under /opt, a Windows install on
+# another drive, an owner-set path — is made reachable by a launcher named
+# `soffice` in the managed bin dir, which is on that server's PATH (after the
+# host's own directories, so a LibreOffice on PATH still wins). The launcher only
+# forwards its arguments to the one absolute path the setup found and tested.
+
+
+def _soffice_launcher_paths() -> list[Path]:
+    """The ``soffice`` launcher for this platform; ``.exe`` on Windows, as for pdftoppm."""
+    bin_dir = paths.preview_tools_bin()
+    if platform_compat.IS_WINDOWS:
+        return [bin_dir / f"{SOFFICE}.exe"]
+    return [bin_dir / SOFFICE]
+
+
+def _soffice_launcher_data(target: str) -> tuple[bytes | None, str]:
+    """The launcher's bytes forwarding to *target*, or ``(None, why)``."""
+    if platform_compat.IS_WINDOWS:
+        python = _engine_python()
+        if python is None:
+            return None, "the presentation engine is not installed yet — install it first"
+        call = f"sys.exit(subprocess.call([{target!r}, *sys.argv[1:]]))\n"
+        source = "import subprocess, sys\n" + call
+        return _windows_exe(python, source, SOFFICE)
+    try:
+        return f'#!/bin/sh\nexec {shlex.quote(target)} "$@"\n'.encode("utf-8"), ""
+    except UnicodeEncodeError:
+        return None, "the LibreOffice path cannot be written in utf-8"
+
+
+def write_soffice_launcher(target: str) -> tuple[bool, str]:
+    """Write the managed ``soffice`` launcher forwarding to *target*: ``(ok, message)``.
+
+    *target* is an absolute path the caller resolved and self-tested. BLOCKING.
+    """
+    bin_dir = paths.preview_tools_bin()
+    try:
+        bin_dir.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        return False, f"cannot create {bin_dir}: {exc}"
+    data, refusal = _soffice_launcher_data(target)
+    if data is None:
+        remove_soffice_launcher()
+        return False, refusal
+    for launcher in _soffice_launcher_paths():
+        try:
+            atomic_write(launcher, data)
+            if not platform_compat.IS_WINDOWS:
+                platform_compat.chmod_safe(launcher, _LAUNCHER_MODE)  # lockdown-ok: exec bit
+        except OSError as exc:
+            return False, f"cannot write {launcher.name}: {exc}"
+    return True, f"LibreOffice at {target} is linked for the engine"
+
+
+def remove_soffice_launcher() -> None:
+    """Remove the managed ``soffice`` launcher, when LibreOffice is on PATH or gone."""
+    _remove(_soffice_launcher_paths())
 
 
 def _mode_is_safe(path: Path) -> bool:

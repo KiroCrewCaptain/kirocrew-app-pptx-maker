@@ -96,8 +96,8 @@ switched off:
 
 The copy that comes with Kiro Crew can reveal a deck's folder in your file
 manager; this repository's copy, pictured here, copies the folder's path instead,
-offers the icon packs on the page, and tells its agents how to build the slides
-in Kiro Crew (see [Development](#development)).
+sets itself up in one click, and tells its agents how to build the slides in Kiro
+Crew (see [Development](#development)).
 
 **Coming later: from the Kiro Crew App Store.** Once this app is listed there:
 
@@ -113,23 +113,39 @@ in Kiro Crew (see [Development](#development)).
 
 What you need: Kiro Crew on a Mac, Linux or Windows computer, and Kiro Crew must
 already be able to chat. The engine and the icon packs are downloaded from the
-internet the first time (see [First run](#first-run)); the icon packs need `git`.
-To see the slides drawn on the page, install LibreOffice (free); without it the
-`.pptx` is still built, but the **Slides** tab shows empty frames. No accounts or
-keys are needed.
+internet the first time (see [First run](#first-run)); nothing else, `git`
+included, has to be installed. To see the slides drawn on the page, install
+LibreOffice (free); without it the `.pptx` is still built, but the **Slides** tab
+shows empty frames. No accounts or keys are needed.
 
 ## First run
 
-Open **PPTX Maker** from the sidebar. A note says **The presentation engine is
-not installed yet.** Choose **Install engine** and wait: PPTX Maker downloads a
-checked copy of the engine and the parts it needs (this takes a minute or two the
-first time). Then a second note says **The icon packs are not installed yet.**
-Choose **Install icon packs** (about 40 MB); the agent cannot compose slides
-without them. If LibreOffice is missing, a line under the title says so.
+Open **PPTX Maker** from the sidebar. A card says **Set up PPTX Maker** and lists
+what it will do. Choose **Set up PPTX Maker** once and wait (a few minutes the
+first time). The card ticks off each step as it finishes:
 
-Restart Kiro Crew once after the first install (or switch the app off and on in
-**Apps → Library**), so the agents can use the slide-preview tool PPTX Maker has
-just installed.
+1. **Check this computer**: Kiro Crew can run the engine safely here, and the
+   disk has room.
+2. **Install the presentation engine**: a checked copy of the engine and the
+   parts it needs.
+3. **Test the engine with a sample deck**: the engine builds a one-slide deck, so
+   "ready" means it really works.
+4. **Set up slide thumbnails**: PPTX Maker's own thumbnail tool, tested on a
+   sample.
+5. **Install the icon packs** (about 16 MB to download): the agent cannot compose
+   slides without them.
+6. **Find LibreOffice (optional)**: PPTX Maker looks where each installer puts it
+   (`/Applications` on a Mac, `/opt/libreoffice…` on Linux, `Program Files` on
+   Windows) and tests it.
+
+If a step fails, the card shows why, in the words of the tool that failed, and
+what to do. Choose **Retry**: it picks up at the step that failed. When the card
+goes away, start a deck; no restart is needed.
+
+If LibreOffice is not installed, a smaller card stays. It shows the exact command
+for this computer with a **Copy** button (or the download page when there is no
+command), and **Re-check** once it is installed. If it is installed somewhere PPTX
+Maker does not look, enter its path in **Settings → LibreOffice path**.
 
 ## How to use it
 
@@ -153,7 +169,8 @@ just installed.
    (`[Style: …]` or `[Template: …]`) into a chat. The pin button makes a style
    the default; your own styles and templates can be renamed and deleted.
 7. **Choose where decks go.** **Settings → Deck output directory**, then
-   **Save**.
+   **Save**. PPTX Maker creates the folder and checks that it can write there
+   before it saves it.
 
 ## Settings & data
 
@@ -163,15 +180,17 @@ just installed.
   are in `~/.config/sdpm/` (`%APPDATA%\sdpm\` on Windows). The engine itself is in
   `~/.kiro/crew/apps/pptx-maker/data/` (or in the same place under the folder you
   chose for Kiro Crew's data, if you moved it).
-- **What goes over the internet:** **Install engine** downloads the
-  spec-driven-presentation-maker engine from GitHub at a fixed version, and PPTX
-  Maker refuses it unless it matches a fixed fingerprint; the engine's Python
-  parts come from the Python Package Index. **Install icon packs** downloads the
-  AWS architecture icons and Google's Material Symbols. When you give the agent a
-  web address, it reads that page. Chats use the same AI model as the rest of
-  your Kiro Crew. Your decks are not uploaded by PPTX Maker.
+- **What goes over the internet:** **Set up PPTX Maker** downloads the
+  spec-driven-presentation-maker engine from GitHub (`codeload.github.com`) at a
+  fixed version, and the engine's Python parts from the Python Package Index. It
+  downloads the AWS architecture icons from `d1.awsstatic.com` and Google's
+  Material Symbols from the npm registry (`registry.npmjs.org`). Each of these
+  three downloads is refused unless it matches a fixed fingerprint and size.
+  When you give the agent a web address, it reads that page. Chats use the same
+  AI model as the rest of your Kiro Crew. Your decks are not uploaded by PPTX
+  Maker.
 - **Who can use it:** anyone using this Kiro Crew can view the decks, but only
-  the person who set it up can install the engine, change the deck folder or the
+  the person who set it up can run the setup, change the settings or the
   library.
 - **Turn it off:** **Apps → Library**, open the **⋯** menu on PPTX Maker, choose
   **Disable**. Your decks, styles and the engine are kept.
@@ -182,22 +201,28 @@ just installed.
 ## Troubleshooting / FAQ
 
 **The Slides tab shows empty frames.**
-Install LibreOffice: the slides are drawn from the `.pptx` by LibreOffice. The
-file itself is fine; download it.
+LibreOffice is missing: the slides are drawn from the `.pptx` by LibreOffice. The
+file itself is fine; download it. The setup card shows the command to install
+LibreOffice on this computer; run it, then choose **Re-check**.
 
-**The agent says its preview tool is missing.**
-Restart Kiro Crew (or switch PPTX Maker off and on) once after installing the
-engine for the first time, so the agents see the tool. The deck is still built.
+**LibreOffice is installed, but the card says it is not found.**
+Enter the full path of its `soffice` program in **Settings → LibreOffice path**
+(for example `D:\LibreOffice\program\soffice.exe`), save, then choose
+**Re-check** on the card. On Windows the setup runs the `soffice.com` that
+LibreOffice installs beside `soffice.exe`, because the `.exe` never answers when
+another program reads its output.
 
 **The agent says its slide tool went offline, and stops after the outline.**
-The icon packs are not installed. Choose **Install icon packs** on the PPTX Maker
-page, wait for it to finish, then ask the agent in the same chat to build the
-slides.
+The icon packs are not installed. Finish the setup card's **Install the icon
+packs** step, then ask the agent in the same chat to build the slides.
 
-**The engine will not install.**
-Check that this computer can reach github.com and pypi.org, then choose **Try the
-install again**. A download that does not match the fixed fingerprint is refused
-on purpose.
+**A setup step fails.**
+The card shows the cause under the step and what to do. For a download, check
+that this computer can reach `codeload.github.com`, `pypi.org`,
+`d1.awsstatic.com` and `registry.npmjs.org`, then choose **Retry**. A download
+that does not match its fixed fingerprint is refused on purpose. On Windows, a
+step that says a file is in use means another program (an image viewer, a virus
+scan, a chat still running) has it open: close it and choose **Retry**.
 
 **A request is refused, saying only the owner may do it.**
 You are using a Kiro Crew someone else set up. Only its owner can install the
@@ -226,6 +251,9 @@ Kiro Crew change.
 | `prompts/spec-studio.md` | The app's own guidance for the agents, read beside the engine's prompts |
 | `skills/pptx-maker` | The skill that points a general chat at the app |
 | `backend/routes.py` | The in-gateway routes (`backend.hooks.routes`); changes are owner-gated |
+| `backend/setup.py`, `setup_state.py` | The one-click setup: its six steps, in order, saved to `<data>/setup-state.json` so a retry resumes at the failed step |
+| `backend/icon_packs.py` | The two icon packs from pinned, hash-checked archives, built by the engine's own scripts, replaced without deleting the old pack first |
+| `backend/soffice.py`, `app_settings.py` | Finding the user's own LibreOffice, and the owner-set path for it |
 | `backend/paths.py` | Every path from the browser, contained to the deck and library folders |
 | `backend/decks.py`, `library.py` | Reading decks; the style and template library |
 | `backend/engine_source.py`, `provision.py`, `engine.py` | The sha256-pinned engine download, its `uv` build and the sandboxed engine calls |
@@ -276,6 +304,7 @@ Kiro Crew keeps what its level offers and refuses the rest:
 | 17 | The exfil and credential scans, and the gateway's credential marker | Deck links, deck ids and slide slugs are refused, and pictures are blanked |
 | 18 | The `uv` and agent-template values the gateway renders | The app restates what an older gateway renders: its own `PATH` and `uv` |
 | 20 | The verified download | The engine install is refused; an installed engine keeps working |
+| 21 | The gateway's own rename retry (`replace_with_retry`, `rename_with_retry`) | The app's own bounded retry runs instead (about two seconds, Windows sharing violations only) |
 
 The agent templates carry only the host placeholders Kiro Crew computes for every
 app: `{APP_ROOT}`, `{APP_DATA}`, `{UV_BIN}`, `{HOST_PATH}` and `{PATH_SEP}`. The

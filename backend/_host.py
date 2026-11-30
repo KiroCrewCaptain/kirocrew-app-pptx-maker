@@ -38,10 +38,13 @@ import importlib
 import logging
 import os
 import shutil
+import stat
 import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Awaitable, Callable
+
+from . import _fs
 
 logger = logging.getLogger("kirocrew.app.pptx-maker")
 
@@ -98,6 +101,11 @@ HOST_TOOLS_SDK_LEVEL = 18
 
 #: The App Kit level that added ``ctx.verified_download``.
 VERIFIED_DOWNLOAD_SDK_LEVEL = 20
+
+#: The App Kit level that adds the backend SDK's ``replace_with_retry`` and
+#: ``rename_with_retry``. Feature-detected: below it the app's own bounded retry
+#: (``_fs``) runs instead, so the app still needs only level 20.
+RETRY_RENAME_SDK_LEVEL = 21
 
 
 def _backend_sdk_attr(name: str, level: int) -> Any | None:
@@ -514,6 +522,104 @@ def verified_download(dest: Path, url: str, *, sha256: str, size: int) -> tuple[
         # path, query or a credential.
         return False, str(exc) or type(exc).__name__
     return True, ""
+
+
+# ── file helpers ────────────────────────────────────────────────────────────
+
+
+def atomic_write(
+    path: Path | str, content: str | bytes, *, mode: int | None = None, newline: str | None = None
+) -> None:
+    """Write *content* to *path* through a temp file and one rename.
+
+    The backend SDK's ``atomic_write`` (App Kit level 7), the gateway's own writer;
+    the app's restated one (``_fs.atomic_write``) on a gateway without it. Neither
+    is a security control, so the fallback is the same operation, not a refusal.
+    """
+    impl = _backend_sdk_attr("atomic_write", BACKEND_SDK_LEVEL)
+    if callable(impl):
+        kwargs: dict[str, Any] = {}
+        if mode is not None:
+            kwargs["mode"] = mode
+        if newline is not None:
+            kwargs["newline"] = newline
+        impl(path, content, **kwargs)
+        return
+    _fs.atomic_write(path, content, mode=mode, newline=newline)
+
+
+def replace_with_retry(src: Path | str, dst: Path | str) -> None:
+    """``os.replace`` that waits out a brief Windows hold on either path.
+
+    The backend SDK's ``replace_with_retry`` (App Kit level 21), feature-detected:
+    a gateway below it runs the app's own bounded retry (``_fs``), which retries
+    only winerror 5 and 32, only on Windows, for about two seconds.
+    """
+    impl = _backend_sdk_attr("replace_with_retry", RETRY_RENAME_SDK_LEVEL)
+    if callable(impl):
+        impl(src, dst)
+        return
+    _fs.replace_with_retry(src, dst)
+
+
+def rename_with_retry(src: Path | str, dst: Path | str) -> None:
+    """``os.rename`` (never overwrites on Windows) with the same retry.
+
+    The backend SDK's ``rename_with_retry`` (App Kit level 21), feature-detected
+    the same way as :func:`replace_with_retry`.
+    """
+    impl = _backend_sdk_attr("rename_with_retry", RETRY_RENAME_SDK_LEVEL)
+    if callable(impl):
+        impl(src, dst)
+        return
+    _fs.rename_with_retry(src, dst)
+
+
+def _clear_readonly(func: Callable[..., Any], path: str, _exc: Any) -> None:
+    """``shutil.rmtree``'s error hook: clear a read-only bit and try once more."""
+    try:
+        os.chmod(path, stat.S_IWRITE | stat.S_IREAD | stat.S_IEXEC)
+        func(path)
+    except OSError:
+        pass
+
+
+def rmtree_force(path: Path | str) -> bool:
+    """Remove the tree at *path*, read-only entries included; ``True`` when it is gone.
+
+    The backend SDK's ``rmtree_force`` (App Kit level 7). Never raises. On a
+    gateway without it, ``shutil.rmtree`` with a hook that clears the read-only
+    bit (git and uv leave read-only files on Windows), judged the same way: from
+    whether *path* is still there afterwards.
+    """
+    impl = _backend_sdk_attr("rmtree_force", BACKEND_SDK_LEVEL)
+    if callable(impl):
+        try:
+            return bool(impl(path))
+        except Exception:  # noqa: BLE001 - documented never to raise; hold it to that
+            logger.debug("pptx-maker: rmtree_force raised", exc_info=True)
+            return not os.path.lexists(path)
+    try:
+        shutil.rmtree(path, onexc=_clear_readonly)
+    except FileNotFoundError:
+        pass
+    except OSError:
+        logger.debug("pptx-maker: could not remove %s", path, exc_info=True)
+    return not os.path.lexists(path)
+
+
+def trusted_system_bin(name: str) -> str | None:
+    """*name* from the gateway's fixed system directories (never ``PATH``), or ``None``.
+
+    The backend SDK's ``trusted_system_bin`` (App Kit level 18). Used only to
+    decide what an install hint may say (whether ``sudo`` or a package manager is
+    present); nothing found this way is run. ``None`` on a gateway without it.
+    """
+    impl = _backend_sdk_attr("trusted_system_bin", HOST_TOOLS_SDK_LEVEL)
+    if not callable(impl):
+        return None
+    found = impl(name)
+    return found if isinstance(found, str) and found else None
 
 
 # ── path and read gates ─────────────────────────────────────────────────────

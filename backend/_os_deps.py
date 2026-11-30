@@ -35,6 +35,11 @@ def os_release_ids() -> frozenset[str]:
     return frozenset(ids)
 
 
+def os_release_version() -> str:
+    """This host's os-release ``VERSION_ID`` (``"2023"`` on Amazon Linux 2023), or ``""``."""
+    return _os_release().get("VERSION_ID", "").strip()
+
+
 def rpm_package_manager() -> str | None:
     """The supported rpm-family manager on ``PATH`` (``dnf``, ``yum``, ``microdnf``)."""
     if os_release_ids() & _SUSE_IDS:

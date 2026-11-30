@@ -14,12 +14,9 @@
  },
  "ready": "text=Start a deck",
  "forbid_text": [
-  "Installing the presentation engine",
-  "is not installed yet",
-  "could not be installed",
-  "Installing the icon packs",
   "owner authorization required",
-  "Preview unavailable"
+  "Preview unavailable",
+  "Set up PPTX Maker"
  ],
  "setup": [
   {
@@ -80,41 +77,22 @@
    }
   },
   {
-   "name": "install the presentation engine",
+   "name": "set PPTX Maker up in one call",
    "method": "POST",
-   "path": "/api/apps/pptx-maker/engine/provision",
+   "path": "/api/apps/pptx-maker/setup",
    "expect": [
     202
    ]
   },
   {
-   "name": "wait for the engine",
+   "name": "wait for the setup",
    "method": "GET",
-   "path": "/api/apps/pptx-maker/engine",
+   "path": "/api/apps/pptx-maker/setup",
    "until": {
     "path": "ready",
     "equals": true
    },
-   "timeout_ms": 900000,
-   "interval_ms": 3000
-  },
-  {
-   "name": "install the icon packs",
-   "method": "POST",
-   "path": "/api/apps/pptx-maker/assets/provision",
-   "expect": [
-    202
-   ]
-  },
-  {
-   "name": "wait for the icon packs",
-   "method": "GET",
-   "path": "/api/apps/pptx-maker/assets",
-   "until": {
-    "path": "ready",
-    "equals": true
-   },
-   "timeout_ms": 900000,
+   "timeout_ms": 1200000,
    "interval_ms": 3000
   }
  ],

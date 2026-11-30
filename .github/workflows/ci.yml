@@ -87,6 +87,16 @@ jobs:
       - name: Build
         run: npm run build
 
+      # The built bundle, for a change that touches ui/src: commit this artifact's
+      # index.mjs as ui/dist/index.mjs, so the next run's diff below is empty.
+      - name: Upload the built bundle
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ui-dist
+          path: ui/dist/index.mjs
+          if-no-files-found: error
+          retention-days: 7
+
       - name: The committed bundle is the build output
         run: git diff --exit-code -- dist
 

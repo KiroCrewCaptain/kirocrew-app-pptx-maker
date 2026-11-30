@@ -10,7 +10,7 @@
  *   a deck being built is watched: the viewer follows whichever deliverable the
  *   agent just wrote.
  * - **Library** — styles and .pptx templates (import, rename, pin, delete).
- * - **Settings** — the deck output directory.
+ * - **Settings** — the deck output directory and, when it cannot be found, LibreOffice.
  *
  * Deck GENERATION happens in chat, not here: the app ships four agents
  * (`pptx-maker-spec`, `pptx-maker-vibe`, `pptx-maker-composer`, `pptx-maker-style`) and the page links
@@ -22,15 +22,7 @@
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useChatLauncher } from '@kirocrew/app-sdk'
-import {
-  AlertTriangle,
-  Download,
-  Layers,
-  Loader2,
-  MessageSquarePlus,
-  Presentation,
-  Sparkles,
-} from 'lucide-react'
+import { Layers, MessageSquarePlus, Presentation, Sparkles } from 'lucide-react'
 import {
   Btn,
   Card,
@@ -50,7 +42,8 @@ import { i18nT } from './i18n'
 import { pptxMakerApi } from './api'
 import DeckViewer from './DeckViewer'
 import LibraryPanel from './LibraryPanel'
-import { POLL_DECKS_MS, POLL_IDLE_MS, POLL_PROVISION_MS, filterDecks } from './lib'
+import SetupCard from './SetupCard'
+import { POLL_DECKS_MS, POLL_IDLE_MS, filterDecks } from './lib'
 
 type MainView = 'decks' | 'library' | 'settings'
 type LibraryKind = 'styles' | 'templates'
@@ -103,178 +96,11 @@ const CHAT_AGENTS = [
   'pptx-maker-style',
 ] as const
 
-/** Banner shown until the presentation engine has been provisioned. */
-function EngineBanner() {
-  const queryClient = useQueryClient()
-  const { data } = useQuery({
-    queryKey: ['pptx-maker', 'engine'],
-    queryFn: () => pptxMakerApi.engine(),
-    refetchInterval: (query) =>
-      query.state.data?.provision.state === 'running' ? POLL_PROVISION_MS : POLL_IDLE_MS,
-  })
-  const provisionMutation = useMutation({
-    mutationFn: () => pptxMakerApi.provisionEngine(),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['pptx-maker', 'engine'] }),
-  })
-
-  if (!data || data.ready) return null
-
-  const running = data.provision.state === 'running'
-  const failed = data.provision.state === 'error'
-  const lastLine = data.provision.log.split('\n').filter(Boolean).pop() ?? ''
-  const cause = failed ? (data.provision.error ?? '') : ''
-
-  return (
-    <Card className="mb-4 animate-rise">
-      <div className="flex items-start gap-3 flex-wrap">
-        {running ? (
-          <Loader2 className="lucide-inline text-accent animate-spin shrink-0" />
-        ) : (
-          <AlertTriangle className="lucide-inline text-warn shrink-0" />
-        )}
-        <div className="flex-1 min-w-[240px]">
-          <div className="text-sm text-text">
-            {running
-              ? i18nT('apps.pptxMaker.pptxMakerPage.engine_installing', {
-                  seconds: data.provision.elapsed,
-                })
-              : failed
-                ? i18nT('apps.pptxMaker.pptxMakerPage.engine_install_failed')
-                : i18nT('apps.pptxMaker.pptxMakerPage.engine_not_installed')}
-          </div>
-          <div className="text-[12px] text-muted mt-1">
-            {i18nT('apps.pptxMaker.pptxMakerPage.engine_requirements', {
-              tag: data.pinnedTag,
-            })}
-          </div>
-          {cause ? (
-            <ErrorNotice className="mt-1" message={cause} messageClassName="font-mono" askAgent />
-          ) : (
-            lastLine && (
-              <div className="text-[12px] text-muted font-mono mt-1 truncate">{lastLine}</div>
-            )
-          )}
-        </div>
-        {!running && (
-          <SendBtn onClick={() => provisionMutation.mutate()}>
-            <Download className="lucide-inline" />
-            {failed
-              ? i18nT('apps.pptxMaker.pptxMakerPage.retry_install')
-              : i18nT('apps.pptxMaker.pptxMakerPage.install_engine')}
-          </SendBtn>
-        )}
-      </div>
-    </Card>
-  )
-}
-
-/**
- * The engine's icon packs, offered once the engine is ready and they are not.
- *
- * The engine refuses to compose a slide without them: its asset search exits
- * the MCP server when no pack is installed, which the agent reports as its tool
- * going offline. The built-in served the download (`POST /assets/provision`)
- * but no page offered it, so a deck stopped at its outline.
- */
-function IconPacksNote() {
-  const queryClient = useQueryClient()
-  const engine = useQuery({
-    queryKey: ['pptx-maker', 'engine'],
-    queryFn: () => pptxMakerApi.engine(),
-    refetchInterval: POLL_IDLE_MS,
-  })
-  const ready = Boolean(engine.data?.ready)
-  const { data } = useQuery({
-    queryKey: ['pptx-maker', 'assets'],
-    queryFn: () => pptxMakerApi.assets(),
-    enabled: ready,
-    refetchInterval: (query) =>
-      query.state.data?.state === 'running' ? POLL_PROVISION_MS : POLL_IDLE_MS,
-  })
-  const provisionMutation = useMutation({
-    mutationFn: () => pptxMakerApi.provisionAssets(),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['pptx-maker', 'assets'] }),
-  })
-
-  if (!ready || !data || data.ready) return null
-
-  const running = data.state === 'running'
-  const failed = data.state === 'error'
-
-  return (
-    <Card className="mb-4 animate-rise" data-testid="pptx-icon-packs">
-      <div className="flex items-start gap-3 flex-wrap">
-        {running ? (
-          <Loader2 className="lucide-inline text-accent animate-spin shrink-0" />
-        ) : (
-          <AlertTriangle className="lucide-inline text-warn shrink-0" />
-        )}
-        <div className="flex-1 min-w-[240px]">
-          <div className="text-sm text-text">
-            {running
-              ? i18nT('apps.pptxMaker.pptxMakerPage.icon_packs_installing', {
-                  seconds: data.elapsed,
-                })
-              : failed
-                ? i18nT('apps.pptxMaker.pptxMakerPage.icon_packs_failed')
-                : i18nT('apps.pptxMaker.pptxMakerPage.icon_packs_missing')}
-          </div>
-          <div className="text-[12px] text-muted mt-1">
-            {i18nT('apps.pptxMaker.pptxMakerPage.icon_packs_hint')}
-          </div>
-        </div>
-        {!running && (
-          <SendBtn
-            onClick={() => provisionMutation.mutate()}
-            disabled={provisionMutation.isPending}
-          >
-            <Download className="lucide-inline" />
-            {i18nT('apps.pptxMaker.pptxMakerPage.install_icon_packs')}
-          </SendBtn>
-        )}
-      </div>
-    </Card>
-  )
-}
-
-/**
- * Non-blocking note about the optional preview binaries still missing.
- *
- * Shows the install command for each one, because the previous copy named the
- * missing tool and stopped there — leaving the user with a warning and no next
- * step. `pdftoppm` no longer appears here at all on a provisioned install (the
- * app ships its own), so in practice this is the LibreOffice note.
- */
-function DepsNote() {
-  const { data } = useQuery({
-    queryKey: ['pptx-maker', 'deps'],
-    queryFn: () => pptxMakerApi.deps(),
-    refetchInterval: POLL_IDLE_MS,
-  })
-  if (!data || data.missing.length === 0) return null
-  const labels = data.missing.map((key) => data.labels[key] ?? key).join(' / ')
-  const hints = data.missing.map((key) => data.hints?.[key]).filter(Boolean) as string[]
-  // One key per phrasing rather than a sentence assembled from fragments: a
-  // translator has to control the whole word order, and the command's position
-  // differs by language.
-  const text = hints.length
-    ? i18nT('apps.pptxMaker.pptxMakerPage.optional_deps_missing_with_hint', {
-        labels,
-        command: hints.join(' / '),
-      })
-    : i18nT('apps.pptxMaker.pptxMakerPage.optional_deps_missing', { labels })
-  return (
-    <div className="mb-4 text-[12px] text-muted flex items-start gap-2">
-      <AlertTriangle className="lucide-inline text-warn shrink-0" />
-      <span className="min-w-0">{text}</span>
-    </div>
-  )
-}
-
-/** The deck output directory. */
+/** The deck output directory, and where LibreOffice is when it cannot be found. */
 function SettingsView() {
   const queryClient = useQueryClient()
   const [draft, setDraft] = useState<string | null>(null)
+  const [sofficeDraft, setSofficeDraft] = useState<string | null>(null)
   const { data, isLoading } = useQuery({
     queryKey: ['pptx-maker', 'config'],
     queryFn: () => pptxMakerApi.config(),
@@ -287,6 +113,13 @@ function SettingsView() {
       void queryClient.invalidateQueries({ queryKey: ['pptx-maker', 'decks'] })
     },
   })
+  const sofficeMutation = useMutation({
+    mutationFn: (value: string) => pptxMakerApi.setSofficePath(value),
+    onSuccess: () => {
+      setSofficeDraft(null)
+      void queryClient.invalidateQueries({ queryKey: ['pptx-maker', 'config'] })
+    },
+  })
 
   if (isLoading || !data) {
     return (
@@ -297,44 +130,80 @@ function SettingsView() {
   }
 
   const value = draft ?? data.deckRoot
+  const savedSoffice = data.sofficePath ?? ''
+  const sofficeValue = sofficeDraft ?? savedSoffice
 
   return (
-    <Card>
-      <CardTitle>
-        {i18nT('apps.pptxMaker.pptxMakerPage.deck_output_directory')}{' '}
-        <InfoTip text={i18nT('apps.pptxMaker.pptxMakerPage.deck_output_directory_tip')} />
-      </CardTitle>
-      <div className="flex items-center gap-2 flex-wrap max-w-2xl">
-        <Input
-          value={value}
-          aria-label={i18nT('apps.pptxMaker.pptxMakerPage.deck_output_directory')}
-          placeholder={data.default}
-          onChange={(event) => setDraft(event.target.value)}
-          className="flex-1 min-w-[220px]"
-        />
-        <SendBtn
-          onClick={() => saveMutation.mutate(value.trim())}
-          disabled={saveMutation.isPending || !value.trim() || value === data.deckRoot}
-        >
-          {i18nT('apps.pptxMaker.pptxMakerPage.save')}
-        </SendBtn>
-        {draft !== null && <Btn onClick={() => setDraft(null)}>{i18nT('apps.pptxMaker.pptxMakerPage.reset')}</Btn>}
-      </div>
-      {/* The hand-off is offered only while no directory is typed above: `draft`
-          is that unsaved value, and Save failing is exactly when it is still here. */}
-      {saveMutation.isError && (
-        <ErrorNotice
-          className="mt-3"
-          message={(saveMutation.error as Error).message}
-          askAgent={draft === null}
-        />
-      )}
-      {saveMutation.isSuccess && (
-        <div className="mt-3 text-[13px] text-ok">
-          {i18nT('apps.pptxMaker.pptxMakerPage.saved')}
+    <>
+      <Card className="mb-4">
+        <CardTitle>
+          {i18nT('apps.pptxMaker.pptxMakerPage.deck_output_directory')}{' '}
+          <InfoTip text={i18nT('apps.pptxMaker.pptxMakerPage.deck_output_directory_tip')} />
+        </CardTitle>
+        <div className="flex items-center gap-2 flex-wrap max-w-2xl">
+          <Input
+            value={value}
+            aria-label={i18nT('apps.pptxMaker.pptxMakerPage.deck_output_directory')}
+            placeholder={data.default}
+            onChange={(event) => setDraft(event.target.value)}
+            className="flex-1 min-w-[220px]"
+          />
+          <SendBtn
+            onClick={() => saveMutation.mutate(value.trim())}
+            disabled={saveMutation.isPending || !value.trim() || value === data.deckRoot}
+          >
+            {i18nT('apps.pptxMaker.pptxMakerPage.save')}
+          </SendBtn>
+          {draft !== null && <Btn onClick={() => setDraft(null)}>{i18nT('apps.pptxMaker.pptxMakerPage.reset')}</Btn>}
         </div>
-      )}
-    </Card>
+        {/* The hand-off is offered only while no directory is typed above: `draft`
+            is that unsaved value, and Save failing is exactly when it is still here. */}
+        {saveMutation.isError && (
+          <ErrorNotice
+            className="mt-3"
+            message={(saveMutation.error as Error).message}
+            askAgent={draft === null}
+          />
+        )}
+        {saveMutation.isSuccess && (
+          <div className="mt-3 text-[13px] text-ok">
+            {i18nT('apps.pptxMaker.pptxMakerPage.saved')}
+          </div>
+        )}
+      </Card>
+      <Card>
+        <CardTitle>
+          {i18nT('apps.pptxMaker.pptxMakerPage.soffice_path')}{' '}
+          <InfoTip text={i18nT('apps.pptxMaker.pptxMakerPage.soffice_path_tip')} />
+        </CardTitle>
+        <div className="flex items-center gap-2 flex-wrap max-w-2xl">
+          <Input
+            value={sofficeValue}
+            aria-label={i18nT('apps.pptxMaker.pptxMakerPage.soffice_path')}
+            placeholder={i18nT('apps.pptxMaker.pptxMakerPage.soffice_path_placeholder')}
+            onChange={(event) => setSofficeDraft(event.target.value)}
+            className="flex-1 min-w-[220px]"
+          />
+          <SendBtn
+            onClick={() => sofficeMutation.mutate(sofficeValue.trim())}
+            disabled={sofficeMutation.isPending || sofficeValue.trim() === savedSoffice}
+          >
+            {i18nT('apps.pptxMaker.pptxMakerPage.save')}
+          </SendBtn>
+          {sofficeDraft !== null && (
+            <Btn onClick={() => setSofficeDraft(null)}>{i18nT('apps.pptxMaker.pptxMakerPage.reset')}</Btn>
+          )}
+        </div>
+        {sofficeMutation.isError && (
+          <ErrorNotice className="mt-3" message={(sofficeMutation.error as Error).message} />
+        )}
+        {sofficeMutation.isSuccess && (
+          <div className="mt-3 text-[13px] text-ok">
+            {i18nT('apps.pptxMaker.pptxMakerPage.soffice_path_saved')}
+          </div>
+        )}
+      </Card>
+    </>
   )
 }
 
@@ -362,15 +231,14 @@ export default function PptxMakerPage() {
     queryKey: ['pptx-maker', 'templates'],
     queryFn: () => pptxMakerApi.templates(),
   })
-  // Same query key the banner uses, so this shares the cache rather than adding
-  // a second poll. Starting a deck before the engine is ready opens a chat on an
-  // engine agent whose prompt file is not on disk yet, so the first turn fails;
-  // the deck buttons below stay disabled until `ready`.
+  // Starting a deck before the engine is ready opens a chat on an engine agent
+  // whose prompt file is not on disk yet, so the first turn fails; the deck buttons
+  // below stay disabled until `ready`, which needs the setup's test build to have
+  // passed on this engine. The setup card refreshes this when a run finishes.
   const engineQuery = useQuery({
     queryKey: ['pptx-maker', 'engine'],
     queryFn: () => pptxMakerApi.engine(),
-    refetchInterval: (query) =>
-      query.state.data?.provision.state === 'running' ? POLL_PROVISION_MS : POLL_IDLE_MS,
+    refetchInterval: POLL_IDLE_MS,
   })
   // Undefined while the first status response is in flight: treat that as
   // not-ready so a deck cannot start before the engine is confirmed usable.
@@ -414,9 +282,7 @@ export default function PptxMakerPage() {
         }
       />
       <div className="px-4 md:px-6 pb-8 overflow-y-auto flex-1 min-h-0">
-        <EngineBanner />
-        <IconPacksNote />
-        <DepsNote />
+        <SetupCard />
 
         <div className="grid gap-3.5 grid-cols-[repeat(auto-fit,minmax(150px,1fr))] mb-6">
           <StatCard

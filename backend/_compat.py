@@ -14,6 +14,7 @@ from typing import Any
 logger = logging.getLogger("kirocrew.app.pptx-maker")
 
 IS_WINDOWS: bool = sys.platform == "win32"
+IS_MACOS: bool = sys.platform == "darwin"
 IS_POSIX: bool = not IS_WINDOWS
 
 

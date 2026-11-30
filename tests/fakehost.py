@@ -378,11 +378,49 @@ def verified_download(data_dir: Path, url: str, dest: str, *, sha256: str, size:
         staging.unlink(missing_ok=True)
 
 
+# ── file helpers ────────────────────────────────────────────────────────────
+
+
+@dataclass
+class FakeFiles:
+    """The backend SDK's ``atomic_write`` and ``rmtree_force``, recording each call."""
+
+    writes: list[str] = field(default_factory=list)
+    removals: list[str] = field(default_factory=list)
+
+    def atomic_write(
+        self,
+        path: Path | str,
+        content: str | bytes,
+        *,
+        fsync: bool = False,
+        mode: int | None = None,
+        newline: str | None = None,
+        restrict_to_owner: bool = False,
+    ) -> None:
+        self.writes.append(str(path))
+        target = Path(path)
+        staging = target.with_name(f".{target.name}.{secrets.token_hex(4)}.tmp")
+        data = content if isinstance(content, bytes) else content.encode("utf-8")
+        staging.write_bytes(data)
+        os.replace(staging, target)
+
+    def rmtree_force(self, path: Path | str) -> bool:
+        self.removals.append(str(path))
+        import shutil
+
+        shutil.rmtree(path, ignore_errors=True)
+        return not os.path.lexists(path)
+
+
 # ── the host table ──────────────────────────────────────────────────────────
 
 
 class FakeHost:
     """Answers ``_host._host_attr`` from :attr:`table`, a backend SDK at App Kit level 20.
+
+    The level-21 ``replace_with_retry`` / ``rename_with_retry`` are absent, as on a
+    level-20 gateway; the tests of their feature detection add them.
 
     ``agent_template_host_values`` is left out on purpose: without it the app
     restates what an older gateway renders into ``{HOST_PATH}`` and ``{UV_BIN}``,
@@ -391,6 +429,7 @@ class FakeHost:
 
     def __init__(self) -> None:
         self.sandbox = FakeSandbox()
+        self.files = FakeFiles()
         self.table: dict[tuple[str, str], Any] = {
             (BACKEND_SDK, "SDK_LEVEL"): 20,
             (BACKEND_SDK, "run_sandboxed"): self.sandbox.run_sandboxed,
@@ -404,6 +443,10 @@ class FakeHost:
             (BACKEND_SDK, "contains_exfiltration_url"): contains_exfiltration_url,
             (BACKEND_SDK, "iter_credential_matches"): iter_credential_matches,
             (BACKEND_SDK, "uv_executable"): lambda: "/opt/fake-host/bin/uv",
+            (BACKEND_SDK, "atomic_write"): self.files.atomic_write,
+            (BACKEND_SDK, "rmtree_force"): self.files.rmtree_force,
+            # No system directory holds anything a test depends on.
+            (BACKEND_SDK, "trusted_system_bin"): lambda name: None,
         }
 
     def attr(self, module: str, name: str) -> Any | None:

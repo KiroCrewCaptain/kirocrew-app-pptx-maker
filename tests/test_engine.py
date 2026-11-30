@@ -37,7 +37,7 @@ from unittest import mock
 
 import pytest
 
-from backend import _host, engine, engine_source, paths
+from backend import _host, engine, engine_source, paths, setup_state
 
 
 def _running(argv: list[str]):
@@ -139,22 +139,46 @@ class TestSpawnSandboxing:
                 engine._spawn(["py"], cwd=str(tmp_path), timeout=5)
 
 
+def _venv(root: Path, base: Path) -> Path:
+    """A venv in *root* the way uv lays it out, on a base interpreter in *base*."""
+    python = paths.venv_python(root)
+    python.parent.mkdir(parents=True, exist_ok=True)
+    python.write_text("#!/bin/sh", encoding="utf-8")
+    base.mkdir(parents=True, exist_ok=True)
+    (root / "mcp-local" / ".venv" / "pyvenv.cfg").write_text(
+        f"home = {base}\nimplementation = CPython\nversion_info = 3.12.16\n", encoding="utf-8"
+    )
+    return python
+
+
+def _record_verified(fingerprint: str) -> None:
+    state = setup_state.blank()
+    state["verified"] = {"fingerprint": fingerprint}
+    setup_state.save(state)
+
+
 class TestEngineStatus:
-    """Drives the first-run banner, so it must answer while the engine is only
-    half-installed rather than raising."""
+    """Drives the setup card and the deck buttons, so it must answer while the
+    engine is only half-installed rather than raising, and "ready" must mean the
+    setup's test build passed on THIS environment, not that files exist."""
 
     def test_reports_not_ready_when_nothing_is_installed(self, tmp_path: Path):
         with (
             mock.patch.object(engine.paths, "engine_root", return_value=tmp_path / "absent"),
             mock.patch.object(engine.paths, "engine_python", return_value=tmp_path / "no-python"),
         ):
-            assert engine.engine_status() == {"ready": False, "clone": False, "venv": False}
+            assert engine.engine_status() == {
+                "ready": False,
+                "clone": False,
+                "venv": False,
+                "verified": False,
+            }
 
     def test_a_source_tree_without_a_venv_is_not_ready(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ):
         """The exact half-installed state a provisioning run passes through: the
-        banner must keep saying "not ready" instead of enabling the UI."""
+        card must keep saying "not ready" instead of enabling the UI."""
         root = tmp_path / "engine"
         _verified_tree(root, monkeypatch)
         with (
@@ -162,20 +186,60 @@ class TestEngineStatus:
             mock.patch.object(engine.paths, "engine_python", return_value=tmp_path / "no-python"),
         ):
             status = engine.engine_status()
-        assert status == {"ready": False, "clone": True, "venv": False}
+        assert status == {"ready": False, "clone": True, "venv": False, "verified": False}
 
-    def test_ready_only_when_both_the_source_tree_and_the_venv_exist(
+    def test_files_alone_are_not_ready_until_the_verify_step_passed(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ):
         root = tmp_path / "engine"
         _verified_tree(root, monkeypatch)
-        python = tmp_path / "python"
-        python.write_text("#!/bin/sh", encoding="utf-8")
+        python = _venv(root, tmp_path / "base")
         with (
             mock.patch.object(engine.paths, "engine_root", return_value=root),
             mock.patch.object(engine.paths, "engine_python", return_value=python),
         ):
+            assert engine.engine_status() == {
+                "ready": False,
+                "clone": True,
+                "venv": True,
+                "verified": False,
+            }
+            _record_verified(engine.venv_fingerprint(root) or "")
             assert engine.engine_status()["ready"] is True
+
+    def test_a_venv_whose_base_interpreter_moved_is_not_ready(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        """A desktop update or a moved app bundle leaves every venv file in place and
+        none of them able to start; the fingerprint the verify step recorded no
+        longer matches, so the setup runs again instead of the agents failing."""
+        root = tmp_path / "engine"
+        _verified_tree(root, monkeypatch)
+        base = tmp_path / "base"
+        python = _venv(root, base)
+        with (
+            mock.patch.object(engine.paths, "engine_root", return_value=root),
+            mock.patch.object(engine.paths, "engine_python", return_value=python),
+        ):
+            _record_verified(engine.venv_fingerprint(root) or "")
+            assert engine.engine_status()["ready"] is True
+            base.rmdir()
+            assert engine.venv_fingerprint(root) is None
+            assert engine.engine_status()["ready"] is False
+
+    def test_a_rebuilt_venv_needs_a_new_verify(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        root = tmp_path / "engine"
+        _verified_tree(root, monkeypatch)
+        python = _venv(root, tmp_path / "base")
+        with (
+            mock.patch.object(engine.paths, "engine_root", return_value=root),
+            mock.patch.object(engine.paths, "engine_python", return_value=python),
+        ):
+            _record_verified(engine.venv_fingerprint(root) or "")
+            _venv(root, tmp_path / "another-base")
+            assert engine.engine_status()["ready"] is False
 
     def test_an_unverified_tree_is_not_ready_even_with_a_venv(self, tmp_path: Path):
         """A tree left by an older git-based install has no source marker, so it
@@ -190,7 +254,7 @@ class TestEngineStatus:
             mock.patch.object(engine.paths, "engine_python", return_value=python),
         ):
             status = engine.engine_status()
-        assert status == {"ready": False, "clone": False, "venv": True}
+        assert status == {"ready": False, "clone": False, "venv": True, "verified": False}
 
 
 class TestRunEngineSnippet:
@@ -408,40 +472,15 @@ class TestScanNewTemplates:
 
 
 class TestIconScripts:
-    def test_refuses_to_run_without_the_venv_or_the_script(self, tmp_path: Path):
-        """Naming which of the two is missing is the difference between an
-        actionable message and a bare non-zero exit."""
-        with (
-            mock.patch.object(engine.paths, "engine_python", return_value=tmp_path / "absent"),
-            mock.patch.object(engine, "_spawn") as spawn,
-        ):
-            result = engine.run_icon_script("aws", "download_aws_icons.py")
-        assert result.returncode == 1
-        assert "missing" in result.stderr
-        assert not spawn.called
-
-    def test_runs_the_script_in_its_own_directory(self, tmp_path: Path):
-        """The engine's icon scripts resolve their output relative to their own
-        location, so the cwd is load-bearing."""
-        python = tmp_path / "python"
-        python.write_text("#!/bin/sh", encoding="utf-8")
-        script = tmp_path / "scripts" / "download_aws_icons.py"
-        script.parent.mkdir(parents=True)
-        script.write_text("print()", encoding="utf-8")
-        with (
-            mock.patch.object(engine.paths, "engine_python", return_value=python),
-            mock.patch.object(engine, "icon_script_path", return_value=script),
-            mock.patch.object(engine, "_spawn", return_value=engine.EngineResult(0, "")) as spawn,
-        ):
-            engine.run_icon_script("aws", "download_aws_icons.py")
-        assert spawn.call_args.args[0] == [str(python), str(script)]
-        assert spawn.call_args.kwargs["cwd"] == str(script.parent)
-
     def test_every_declared_icon_source_names_a_script(self):
         """A source with no script would report a permanent provisioning error
         the user could do nothing about."""
         for source, script in engine.ICON_SOURCES:
             assert source and script.endswith(".py")
+
+    def test_the_script_path_is_inside_the_engine_skill_tree(self):
+        path = engine.icon_script_path("download_aws_icons.py")
+        assert path == paths.engine_skill_dir() / "scripts" / "download_aws_icons.py"
 
 
 class TestMissingOptionalDeps:
@@ -478,17 +517,6 @@ class TestMissingOptionalDeps:
         """Precedence: a user's own poppler must never be shadowed by the shim."""
         with mock.patch.object(engine.shutil, "which", return_value="/usr/bin/pdftoppm"):
             assert engine.optional_dep_path("pdftoppm") == "/usr/bin/pdftoppm"
-
-
-class TestProvisionState:
-    def test_elapsed_is_zero_before_a_run_starts(self):
-        """A never-started job must not report an elapsed time measured from the
-        epoch, which the UI would render as ~57 years."""
-        assert engine.ProvisionState().elapsed() == 0
-
-    def test_elapsed_counts_from_the_start(self):
-        state = engine.ProvisionState(started=engine.time.time() - 5)
-        assert state.elapsed() >= 5
 
 
 class TestTheEngineStdoutIsDecodedAsUtf8:

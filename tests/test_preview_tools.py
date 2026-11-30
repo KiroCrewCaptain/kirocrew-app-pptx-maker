@@ -457,17 +457,23 @@ class TestSofficeIsReportedNotInstalled:
     """LibreOffice has no unpack-and-run build and no publishable digest pin, so it
     stays a user action — the app reports the command instead of running it."""
 
-    def test_hint_is_platform_specific_and_non_empty(self) -> None:
-        # A Debian os-release, so the Linux leg never reads the developer's own host
-        # (Amazon Linux has no package and answers None by design).
+    def test_hint_is_platform_specific_and_never_empty(self) -> None:
+        # A Debian os-release, so the Linux leg never reads the developer's own host.
         preview_tools._linux_soffice_hint.cache_clear()
         try:
-            with mock.patch.object(
-                os_deps.platform, "freedesktop_os_release", return_value={"ID": "debian"}
+            with (
+                mock.patch.object(
+                    os_deps.platform, "freedesktop_os_release", return_value={"ID": "debian"}
+                ),
+                # The Windows branch asks for winget by name; this host's which()
+                # cannot run its Windows code path.
+                mock.patch.object(preview_tools.shutil, "which", return_value=None),
             ):
                 for platform_name in ("darwin", "linux", "win32"):
                     with mock.patch.object(preview_tools.sys, "platform", platform_name):
-                        assert (preview_tools.soffice_hint() or "").strip()
+                        hint = preview_tools.soffice_hint_for_host()
+                        assert hint["code"]
+                        assert (hint.get("command") or hint.get("url") or "").strip()
         finally:
             preview_tools._linux_soffice_hint.cache_clear()
 

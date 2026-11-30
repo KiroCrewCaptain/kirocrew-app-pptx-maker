@@ -37,3 +37,19 @@ bumped together), which is the single place an engine upgrade is made.
 interpreter by path when it matches, otherwise asks uv for CPython 3.12 under
 the existing Python download policy. Editable installs use the engine venv's
 own interpreter.
+
+The engine's two icon scripts (`skill/scripts/download_aws_icons.py` and
+`download_material_icons.py`, MIT-0) are copied byte for byte from the pinned
+commit into `tests/fixtures/engine-scripts/`, as test fixtures only: the setup
+runs the installed engine's own copies, and the tests run these to prove the
+fixed snippets in `backend/icon_packs.py` still fit them. An engine upgrade
+updates them with the pin.
+
+## Icon sets
+
+The setup downloads the two icon sets the engine's scripts name, each pinned by
+sha256 and size in `backend/icon_packs.py`, from their publishers, and nothing of
+either is redistributed here: the AWS Architecture Icons (from `d1.awsstatic.com`,
+under AWS's terms for those icons), and Google's Material Symbols as published by
+the `marella/material-symbols` project on npm (`@material-symbols/svg-400`,
+Apache-2.0).

@@ -116,10 +116,17 @@ describe('engine and dependency endpoints', () => {
     expect(calls[0].init?.method).toBeUndefined()
   })
 
-  it('starts engine provisioning with a POST', async () => {
+  it('reads the setup steps with a GET', async () => {
+    nextResponse = () => json({ ready: false, running: false, current: null, engineTag: 'v1', steps: [] })
+    await expect(pptxMakerApi.setup()).resolves.toMatchObject({ ready: false, steps: [] })
+    expect(calls[0].url).toBe(`${API_BASE}/setup`)
+    expect(calls[0].init?.method).toBeUndefined()
+  })
+
+  it('starts the one-click setup with a POST', async () => {
     nextResponse = () => json({ state: 'running' })
-    await expect(pptxMakerApi.provisionEngine()).resolves.toEqual({ state: 'running' })
-    expect(calls[0]).toMatchObject({ url: `${API_BASE}/engine/provision`, init: { method: 'POST' } })
+    await expect(pptxMakerApi.startSetup()).resolves.toEqual({ state: 'running' })
+    expect(calls[0]).toMatchObject({ url: `${API_BASE}/setup`, init: { method: 'POST' } })
   })
 
   it('reads the dependency list', async () => {
@@ -135,17 +142,6 @@ describe('engine and dependency endpoints', () => {
     expect(calls[0].url).toBe(`${API_BASE}/assets`)
   })
 
-  it('provisions assets without force by default', async () => {
-    nextResponse = () => json({ state: 'running' })
-    await pptxMakerApi.provisionAssets()
-    expect(calls[0]).toMatchObject({ url: `${API_BASE}/assets/provision`, init: { method: 'POST' } })
-  })
-
-  it('provisions assets with force when asked', async () => {
-    nextResponse = () => json({ state: 'running' })
-    await pptxMakerApi.provisionAssets(true)
-    expect(calls[0].url).toBe(`${API_BASE}/assets/provision?force=true`)
-  })
 })
 
 describe('config endpoints', () => {
@@ -163,6 +159,14 @@ describe('config endpoints', () => {
     expect(calls[0].init?.method).toBe('PUT')
     expect(calls[0].init?.headers).toEqual({ 'Content-Type': 'application/json' })
     expect(JSON.parse(calls[0].init?.body as string)).toEqual({ deckRoot: '/new' })
+  })
+
+  it('saves the LibreOffice path with a PUT carrying only that key', async () => {
+    nextResponse = () => json({ saved: true, sofficePath: '/opt/lo/program/soffice' })
+    await pptxMakerApi.setSofficePath('/opt/lo/program/soffice')
+    expect(calls[0].url).toBe(`${API_BASE}/settings`)
+    expect(calls[0].init?.method).toBe('PUT')
+    expect(JSON.parse(calls[0].init?.body as string)).toEqual({ sofficePath: '/opt/lo/program/soffice' })
   })
 })
 

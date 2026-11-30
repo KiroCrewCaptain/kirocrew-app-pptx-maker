@@ -4,3 +4,6 @@
 # binary operators, and leaves a few long lines it cannot split.
 max-line-length = 100
 extend-ignore = E203, W503, E501
+# The engine's own icon scripts, kept byte-identical to the pinned engine commit as
+# test fixtures (tests/test_icon_packs.py); they keep the engine's style.
+extend-exclude = tests/fixtures/engine-scripts

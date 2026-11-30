@@ -41,7 +41,7 @@ from aiohttp import web
 from aiohttp.test_utils import AioHTTPTestCase, make_mocked_request
 
 import harness
-from backend import _host, engine, paths, provision, routes
+from backend import _host, engine, paths, provision, routes, setup
 from fakehost import FakeCtx
 from helpers import async_wait_until, make_dir_link
 
@@ -129,8 +129,11 @@ class _RoutesFixture(AioHTTPTestCase):
 
 #: Every (method, path) the built-in registered, with ``/config`` renamed
 #: ``/settings`` (the gateway owns ``/api/apps/{name}/config``) and the preview
-#: route spelled the registry's way (see ``routes.PREVIEW_MAX_DEPTH``).
+#: route spelled the registry's way (see ``routes.PREVIEW_MAX_DEPTH``), plus the
+#: one-click ``/setup`` the two provisioning routes are now aliases of.
 _EXPECTED_ROUTES = {
+    ("GET", "/setup"),
+    ("POST", "/setup"),
     ("GET", "/engine"),
     ("POST", "/engine/provision"),
     ("GET", "/deps"),
@@ -599,20 +602,17 @@ class TestPreviewRedaction(_RoutesFixture):
         """
         # 8-byte PNG magic + 1 filler = 9 bytes, so the next 3 bytes start a base64
         # group and encode to exactly "xoxb".
-        body = (
-            b"\x89PNG\r\n\x1a\n"
-            + bytes([0x42])
-            + base64.b64decode("xoxb")
-            + _raster_body(3000)
-        )
+        body = b"\x89PNG\r\n\x1a\n" + bytes([0x42]) + base64.b64decode("xoxb") + _raster_body(3000)
         blob = base64.b64encode(body).decode()
         self.assertIn("xoxb", blob, "fixture must actually embed the prefix")
 
         (self.deck / "compose" / "intro_1.json").write_text(
-            json.dumps({
-                "bgSvg": f'<image href="data:image/png;base64,{blob}"/>',
-                "notes": f"key {_FAKE_AKIA}",
-            }),
+            json.dumps(
+                {
+                    "bgSvg": f'<image href="data:image/png;base64,{blob}"/>',
+                    "notes": f"key {_FAKE_AKIA}",
+                }
+            ),
             encoding="utf-8",
         )
         resp = await self._preview("compose/intro_1.json")
@@ -660,11 +660,11 @@ class TestPreviewRedaction(_RoutesFixture):
             for name, token in tokens.items():
                 with self.subTest(token=name, filler=filler):
                     (self.deck / "compose" / "intro_1.json").write_text(
-                        json.dumps({
-                            "bgSvg": (
-                                f'<image href="data:image/png;base64,{blob}{token}"/>'
-                            ),
-                        }),
+                        json.dumps(
+                            {
+                                "bgSvg": (f'<image href="data:image/png;base64,{blob}{token}"/>'),
+                            }
+                        ),
                         encoding="utf-8",
                     )
                     resp = await self._preview("compose/intro_1.json")
@@ -705,7 +705,7 @@ class TestPreviewRedaction(_RoutesFixture):
                 # text — the full-token assertion passed while secret material shipped.
                 for size in (8,):
                     for i in range(len(glued) - size + 1):
-                        self.assertNotIn(glued[i:i + size], out, f"{label} @{i}")
+                        self.assertNotIn(glued[i : i + size], out, f"{label} @{i}")
                 # The blob is not exempted either, so no half can be reassembled.
                 self.assertNotIn(raster, out, label)
                 # The terminator is not part of the match, so the document keeps it.
@@ -722,9 +722,7 @@ class TestPreviewRedaction(_RoutesFixture):
         blob = base64.b64encode(b"\x89PNG\r\n\x1a\n" + _raster_body(3000)).decode()
         contexts = {
             "json_quote": '{"img": "data:image/png;base64,' + blob + '"}',
-            "escaped_quote": json.dumps(
-                {"bgSvg": f'<image href="data:image/png;base64,{blob}"/>'}
-            ),
+            "escaped_quote": json.dumps({"bgSvg": f'<image href="data:image/png;base64,{blob}"/>'}),
             "css_paren": ".x{background:url(data:image/png;base64," + blob + ");}",
             "markdown_paren": "![alt](data:image/png;base64," + blob + ")",
             "end_of_text": "data:image/png;base64," + blob,
@@ -888,7 +886,9 @@ class TestConfigRoutes(_RoutesFixture):
     async def test_put_rejects_invalid_json(self) -> None:
         with _enabled(True):
             resp = await self.client.put(
-                self.url("/settings"), data="{not json", headers={"Content-Type": "application/json"}
+                self.url("/settings"),
+                data="{not json",
+                headers={"Content-Type": "application/json"},
             )
         self.assertEqual(resp.status, 400)
 
@@ -900,20 +900,25 @@ class TestConfigRoutes(_RoutesFixture):
 
     async def test_put_writes_into_the_engine_config(self) -> None:
         target = self.tmp / "cfg" / "sdpm" / "config.json"
-        with _enabled(True), mock.patch.object(paths, "engine_config_path", return_value=target):
+        # The write probe is stubbed here: `~` is the real home, which a test must
+        # not create folders in. The probe itself is pinned below on a temp folder.
+        with (
+            _enabled(True),
+            mock.patch.object(paths, "engine_config_path", return_value=target),
+            mock.patch.object(routes, "_probe_writable", return_value="") as probe,
+        ):
             resp = await self.client.put(
                 self.url("/settings"), json={"deckRoot": "~/decks-elsewhere"}
             )
         self.assertEqual(resp.status, 200)
+        probe.assert_called_once_with(Path("~/decks-elsewhere").expanduser().resolve())
         saved = json.loads(target.read_text(encoding="utf-8"))
         # Stored RESOLVED, not as typed. The value is validated before it is
         # persisted (an unresolvable path would otherwise be accepted and then 500 every
         # later read), and validating a differently-derived path than the one
         # `deck_root()` resolves would leave that gap open — so the resolved path is
         # what gets written. `~` still works; it is expanded rather than refused.
-        self.assertEqual(
-            saved["output_dir"], str(Path("~/decks-elsewhere").expanduser().resolve())
-        )
+        self.assertEqual(saved["output_dir"], str(Path("~/decks-elsewhere").expanduser().resolve()))
 
     async def test_put_refuses_a_path_that_cannot_be_resolved(self) -> None:
         """An unresolvable deck root must be REFUSED, not stored.
@@ -954,8 +959,9 @@ class TestConfigRoutes(_RoutesFixture):
         # `contains_sensitive_path` half of the check refuses it — a root that would
         # make every deck a sibling of `.ssh` / `.aws`.
         for value in ("~/.ssh", "~/.aws", "~/.ssh/decks", "~"):
-            with _enabled(True), mock.patch.object(
-                paths, "engine_config_path", return_value=target
+            with (
+                _enabled(True),
+                mock.patch.object(paths, "engine_config_path", return_value=target),
             ):
                 resp = await self.client.put(self.url("/settings"), json={"deckRoot": value})
             self.assertEqual(resp.status, 400, value)
@@ -984,28 +990,109 @@ class TestConfigRoutes(_RoutesFixture):
         target = self.tmp / "cfg2" / "config.json"
         target.parent.mkdir(parents=True)
         target.write_text(json.dumps({"theme": "dark", "output_dir": "/old"}), encoding="utf-8")
+        new = self.tmp / "new"
         with _enabled(True), mock.patch.object(paths, "engine_config_path", return_value=target):
-            resp = await self.client.put(self.url("/settings"), json={"deckRoot": "/new"})
+            resp = await self.client.put(self.url("/settings"), json={"deckRoot": str(new)})
         self.assertEqual(resp.status, 200)
         saved = json.loads(target.read_text(encoding="utf-8"))
         # The subject of this test is that the engine's OTHER keys survive the write.
         self.assertEqual(saved["theme"], "dark")
-        # Compared against the resolved form rather than the literal `"/new"`: the
-        # value is now validated-and-resolved before it is persisted, and on Windows
-        # `/new` resolves to `C:\new`. Asserting the raw string made this test
-        # platform-dependent — it passed on Linux and macOS and failed the Windows
-        # shard, which is a worse outcome than either.
-        self.assertEqual(saved["output_dir"], str(Path("/new").expanduser().resolve()))
+        # Compared against the resolved form: the value is validated and resolved
+        # before it is persisted, which differs by platform.
+        self.assertEqual(saved["output_dir"], str(new.resolve()))
 
     async def test_put_refuses_a_corrupt_engine_config(self) -> None:
         target = self.tmp / "cfg3" / "config.json"
         target.parent.mkdir(parents=True)
         target.write_text("{not json", encoding="utf-8")
         with _enabled(True), mock.patch.object(paths, "engine_config_path", return_value=target):
-            resp = await self.client.put(self.url("/settings"), json={"deckRoot": "/new"})
+            resp = await self.client.put(
+                self.url("/settings"), json={"deckRoot": str(self.tmp / "new")}
+            )
         # 409, not 500: overwriting would silently discard settings we could not
         # read, so the user is told to fix the file instead.
         self.assertEqual(resp.status, 409)
+
+    async def test_put_makes_a_missing_deck_folder_and_proves_it_writable(self) -> None:
+        target = self.tmp / "cfg-mk" / "config.json"
+        wanted = self.tmp / "made" / "for" / "decks"
+        with _enabled(True), mock.patch.object(paths, "engine_config_path", return_value=target):
+            resp = await self.client.put(self.url("/settings"), json={"deckRoot": str(wanted)})
+        self.assertEqual(resp.status, 200)
+        self.assertTrue(wanted.is_dir())
+        # The probe leaves nothing behind.
+        self.assertEqual(list(wanted.iterdir()), [])
+
+    async def test_put_refuses_a_deck_folder_that_cannot_be_written(self) -> None:
+        """The engine writes every deck there, so a folder it cannot write is
+        refused when it is chosen, not when the first deck fails."""
+        target = self.tmp / "cfg-ro" / "config.json"
+        wanted = self.tmp / "read-only"
+        with (
+            _enabled(True),
+            mock.patch.object(paths, "engine_config_path", return_value=target),
+            mock.patch.object(
+                routes.os, "open", side_effect=PermissionError(13, "Permission denied")
+            ),
+        ):
+            resp = await self.client.put(self.url("/settings"), json={"deckRoot": str(wanted)})
+        self.assertEqual(resp.status, 400)
+        body = await resp.json()
+        self.assertEqual(body["code"], "deck_root_not_writable")
+        self.assertIn("Permission denied", body["error"])
+        self.assertFalse(target.exists())
+
+    async def test_get_reports_the_soffice_path(self) -> None:
+        with _enabled(True):
+            body = await (await self.client.get(self.url("/settings"))).json()
+        self.assertEqual(body["sofficePath"], "")
+
+    async def test_put_saves_and_clears_a_validated_soffice_path(self) -> None:
+        program = self.tmp / "lo" / "program" / ("soffice.exe" if os.name == "nt" else "soffice")
+        program.parent.mkdir(parents=True)
+        program.write_text("#!/bin/sh\n", encoding="utf-8")
+        program.chmod(0o755)
+        with _enabled(True):
+            resp = await self.client.put(self.url("/settings"), json={"sofficePath": str(program)})
+            self.assertEqual(resp.status, 200, await resp.text())
+            got = await (await self.client.get(self.url("/settings"))).json()
+            self.assertEqual(Path(got["sofficePath"]), program)
+            cleared = await self.client.put(self.url("/settings"), json={"sofficePath": ""})
+            self.assertEqual(cleared.status, 200)
+            got = await (await self.client.get(self.url("/settings"))).json()
+        self.assertEqual(got["sofficePath"], "")
+
+    async def test_put_refuses_a_soffice_path_that_is_not_libreoffice(self) -> None:
+        other = self.tmp / "bin" / ("sh.exe" if os.name == "nt" else "sh")
+        other.parent.mkdir(parents=True)
+        other.write_text("#!/bin/sh\n", encoding="utf-8")
+        other.chmod(0o755)
+        missing = self.tmp / "nowhere" / "soffice"
+        cases = [
+            str(other),  # not LibreOffice's program
+            str(missing),  # nothing there
+            "soffice",  # not absolute
+            f"{missing} --convert-to pdf",  # one path, never a command line
+            "/tmp/a\x00soffice",
+            42,
+        ]
+        with _enabled(True):
+            for value in cases:
+                resp = await self.client.put(self.url("/settings"), json={"sofficePath": value})
+                self.assertEqual(resp.status, 400, repr(value))
+                self.assertEqual((await resp.json())["code"], "invalid_soffice_path", repr(value))
+            got = await (await self.client.get(self.url("/settings"))).json()
+        self.assertEqual(got["sofficePath"], "")
+
+    async def test_a_refused_soffice_path_saves_the_deck_root_neither(self) -> None:
+        target = self.tmp / "cfg-both" / "config.json"
+        with _enabled(True), mock.patch.object(paths, "engine_config_path", return_value=target):
+            resp = await self.client.put(
+                self.url("/settings"),
+                json={"deckRoot": str(self.tmp / "decks-b"), "sofficePath": "relative/soffice"},
+            )
+        self.assertEqual(resp.status, 400)
+        self.assertFalse(target.exists())
 
 
 class TestEngineRoutes(_RoutesFixture):
@@ -1015,27 +1102,55 @@ class TestEngineRoutes(_RoutesFixture):
         self.assertEqual(resp.status, 200)
         body = await resp.json()
         self.assertFalse(body["ready"])
+        self.assertFalse(body["verified"])
         self.assertEqual(body["pinnedTag"], provision.ENGINE_TAG)
-        self.assertIn("provision", body)
+        self.assertEqual(body["provision"]["state"], "idle")
 
-    async def test_provision_is_accepted_and_runs_off_the_loop(self) -> None:
-        outcome = provision.ProvisionOutcome(ok=True, log="done", engine_tag="v0.0.0")
-        with _enabled(True), mock.patch.object(provision, "provision", return_value=outcome) as job:
-            resp = await self.client.post(self.url("/engine/provision"))
-            self.assertEqual(resp.status, 202)
-            # Poll until the detached job lands so the assertion is not a race.
-            await _await_detached(lambda: bool(job.called))
-        self.assertTrue(job.called)
-
-    async def test_provision_refuses_to_start_twice(self) -> None:
+    async def test_setup_reports_every_step_before_a_run(self) -> None:
         with _enabled(True):
-            routes._engine_state.state = "running"
+            body = await (await self.client.get(self.url("/setup"))).json()
+        self.assertFalse(body["ready"])
+        self.assertFalse(body["running"])
+        self.assertEqual(
+            [s["id"] for s in body["steps"]],
+            ["preflight", "engine", "verify", "pdftoppm", "icons", "soffice"],
+        )
+        self.assertTrue(all(s["state"] == "pending" for s in body["steps"]))
+        self.assertEqual([s["id"] for s in body["steps"] if s["optional"]], ["pdftoppm", "soffice"])
+
+    async def test_each_start_route_runs_the_setup_off_the_loop(self) -> None:
+        for path, force in (
+            ("/setup", False),
+            ("/setup?force=icons", True),
+            ("/engine/provision", False),
+            ("/assets/provision", False),
+            ("/assets/provision?force=true", True),
+        ):
+            calls: list[bool] = []
+
+            def fake_run(*, force_icons: bool = False, calls=calls) -> None:
+                calls.append(force_icons)
+                with setup._lock:
+                    setup._running = False
+
+            with _enabled(True), mock.patch.object(setup, "run", side_effect=fake_run):
+                resp = await self.client.post(self.url(path))
+                self.assertEqual(resp.status, 202, path)
+                self.assertEqual((await resp.json())["state"], "running")
+                await _await_detached(lambda calls=calls: bool(calls))
+            self.assertEqual(calls, [force], path)
+
+    async def test_a_second_start_while_one_runs_is_a_no_op(self) -> None:
+        with _enabled(True), mock.patch.object(setup, "run") as job:
+            self.assertTrue(setup.try_start())
             try:
-                resp = await self.client.post(self.url("/engine/provision"))
+                resp = await self.client.post(self.url("/setup"))
                 self.assertEqual(resp.status, 202)
                 self.assertEqual((await resp.json())["state"], "running")
             finally:
-                routes._engine_state.state = "idle"
+                with setup._lock:
+                    setup._running = False
+        self.assertFalse(job.called)
 
     async def test_deps_reports_optional_binaries(self) -> None:
         with _enabled(True):
@@ -1146,10 +1261,14 @@ class TestLibraryRoutes(_RoutesFixture):
         """`coverHtml` is a SLICE of the same agent-authored file `/style` serves
         whole, and the Library tab loads it on every visit — so redacting only the
         full document left the identical bytes reachable by the commoner route."""
-        cover = '<html><body>key AKIAIOSFODNN7EXAMPLE</body></html>'
-        with _enabled(True), mock.patch.object(
-            routes.library, "list_styles",
-            return_value=[{"name": "brand", "coverHtml": cover}],
+        cover = "<html><body>key AKIAIOSFODNN7EXAMPLE</body></html>"
+        with (
+            _enabled(True),
+            mock.patch.object(
+                routes.library,
+                "list_styles",
+                return_value=[{"name": "brand", "coverHtml": cover}],
+            ),
         ):
             resp = await self.client.get(self.url("/styles"))
         self.assertEqual(resp.status, 200)
@@ -1165,9 +1284,13 @@ class TestLibraryRoutes(_RoutesFixture):
         HTML left a credential in a name reaching the Library tab unscanned — the
         same one-field-missed shape as the thumbnail hole above.
         """
-        with _enabled(True), mock.patch.object(
-            routes.library, "list_styles",
-            return_value=[{"name": f"brand {_FAKE_AKIA}", "coverHtml": "<p>ok</p>"}],
+        with (
+            _enabled(True),
+            mock.patch.object(
+                routes.library,
+                "list_styles",
+                return_value=[{"name": f"brand {_FAKE_AKIA}", "coverHtml": "<p>ok</p>"}],
+            ),
         ):
             resp = await self.client.get(self.url("/styles"))
         body = await resp.text()
@@ -1180,13 +1303,19 @@ class TestLibraryRoutes(_RoutesFixture):
         agent-reachable. Nested values are covered too, because the analyzed theme
         metadata is a tree.
         """
-        with _enabled(True), mock.patch.object(
-            routes.library, "list_templates",
-            return_value=[{
-                "name": f"deck {_FAKE_AKIA}",
-                "description": f"use {_FAKE_AKIA}",
-                "theme": {"fonts": [f"Font {_FAKE_AKIA}"]},
-            }],
+        with (
+            _enabled(True),
+            mock.patch.object(
+                routes.library,
+                "list_templates",
+                return_value=[
+                    {
+                        "name": f"deck {_FAKE_AKIA}",
+                        "description": f"use {_FAKE_AKIA}",
+                        "theme": {"fonts": [f"Font {_FAKE_AKIA}"]},
+                    }
+                ],
+            ),
         ):
             resp = await self.client.get(self.url("/templates"))
         self.assertEqual(resp.status, 200)
@@ -1197,8 +1326,13 @@ class TestLibraryRoutes(_RoutesFixture):
 
     async def test_style_list_tolerates_a_missing_cover(self) -> None:
         """A style whose file could not be read carries an empty cover."""
-        with _enabled(True), mock.patch.object(
-            routes.library, "list_styles", return_value=[{"name": "brand", "coverHtml": ""}],
+        with (
+            _enabled(True),
+            mock.patch.object(
+                routes.library,
+                "list_styles",
+                return_value=[{"name": "brand", "coverHtml": ""}],
+            ),
         ):
             resp = await self.client.get(self.url("/styles"))
         self.assertEqual(resp.status, 200)
@@ -1208,10 +1342,8 @@ class TestLibraryRoutes(_RoutesFixture):
         """A style is an HTML document written by the `pptx-maker-style` AGENT, so it is
         model output on its way to the dashboard and gets the same pass a textual
         deck artifact does."""
-        styled = '<html><body>key AKIAIOSFODNN7EXAMPLE</body></html>'
-        with _enabled(True), mock.patch.object(
-            routes.library, "style_html", return_value=styled
-        ):
+        styled = "<html><body>key AKIAIOSFODNN7EXAMPLE</body></html>"
+        with _enabled(True), mock.patch.object(routes.library, "style_html", return_value=styled):
             resp = await self.client.get(self.url("/style?name=brand"))
         self.assertEqual(resp.status, 200)
         body = await resp.json()
@@ -1224,9 +1356,7 @@ class TestLibraryRoutes(_RoutesFixture):
         silently blank the style preview."""
         raster = base64.b64encode(b"\x89PNG\r\n\x1a\n" + _raster_body(4096)).decode()
         styled = f'<html><body><img src="data:image/png;base64,{raster}"></body></html>'
-        with _enabled(True), mock.patch.object(
-            routes.library, "style_html", return_value=styled
-        ):
+        with _enabled(True), mock.patch.object(routes.library, "style_html", return_value=styled):
             resp = await self.client.get(self.url("/style?name=brand"))
         self.assertEqual((await resp.json())["fullHtml"], styled)
 
@@ -1472,272 +1602,6 @@ class TestJsonBodyCatchWidth(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(err.status, 400)
 
 
-class TestIconProvisionedMarker(unittest.TestCase):
-    """Icon packs are keyed on the engine tag and gated on the pack's manifest
-    actually existing, so an interrupted download cannot read as 'done'."""
-
-    def setUp(self) -> None:
-        self.tmp = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
-
-    def _marker(self, data: object) -> None:
-        (self.tmp / engine.ICON_MARKER_FILENAME).write_text(
-            json.dumps(data), encoding="utf-8"
-        )
-
-    def _pack(self, source: str) -> None:
-        (self.tmp / source).mkdir(parents=True, exist_ok=True)
-        (self.tmp / source / "manifest.json").write_text("{}", encoding="utf-8")
-
-    def test_no_marker_means_nothing_is_provisioned(self) -> None:
-        self.assertEqual(routes._icon_provisioned(self.tmp, "v1"), {})
-
-    def test_a_corrupt_marker_means_nothing_is_provisioned(self) -> None:
-        (self.tmp / engine.ICON_MARKER_FILENAME).write_text("{not json", encoding="utf-8")
-        self.assertEqual(routes._icon_provisioned(self.tmp, "v1"), {})
-
-    def test_a_marker_from_another_engine_version_is_ignored(self) -> None:
-        """Icon sets ship WITH the engine version, so an upgrade must
-        re-provision rather than trust the old pack."""
-        for source, _ in engine.ICON_SOURCES:
-            self._pack(source)
-        self._marker({"tag": "v0.0.1", "sources": {s: True for s, _ in engine.ICON_SOURCES}})
-        self.assertEqual(routes._icon_provisioned(self.tmp, "v0.3.8"), {})
-
-    def test_a_marker_without_the_pack_on_disk_is_not_done(self) -> None:
-        """The exact interrupted-download case: the marker claims success but the
-        manifest never landed, so the pack must be re-downloaded."""
-        self._marker({"tag": "v1", "sources": {s: True for s, _ in engine.ICON_SOURCES}})
-        self.assertEqual(routes._icon_provisioned(self.tmp, "v1"), {})
-
-    def test_a_matching_marker_with_the_pack_present_is_done(self) -> None:
-        for source, _ in engine.ICON_SOURCES:
-            self._pack(source)
-        self._marker({"tag": "v1", "sources": {s: True for s, _ in engine.ICON_SOURCES}})
-        done = routes._icon_provisioned(self.tmp, "v1")
-        self.assertEqual(set(done), {s for s, _ in engine.ICON_SOURCES})
-
-    def test_a_non_object_marker_is_ignored(self) -> None:
-        self._marker([1, 2])
-        self.assertEqual(routes._icon_provisioned(self.tmp, "v1"), {})
-
-    def test_a_marker_whose_sources_are_not_an_object_is_ignored(self) -> None:
-        self._marker({"tag": "v1", "sources": "all"})
-        self.assertEqual(routes._icon_provisioned(self.tmp, "v1"), {})
-
-
-class TestRelocatePack(unittest.TestCase):
-    """Packs are moved OUT of the engine checkout because that checkout is
-    replaced on every app update; the user config dir survives."""
-
-    def setUp(self) -> None:
-        self.tmp = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
-
-    def test_moves_the_generated_pack_into_place(self) -> None:
-        generated = self.tmp / "generated"
-        generated.mkdir()
-        (generated / "manifest.json").write_text("{}", encoding="utf-8")
-        destination = self.tmp / "assets" / "aws"
-        destination.parent.mkdir(parents=True)
-        routes._relocate_pack(generated, destination)
-        self.assertTrue((destination / "manifest.json").is_file())
-        self.assertFalse(generated.exists())
-
-    def test_replaces_a_previous_pack(self) -> None:
-        """A re-download must not merge into the old pack — a renamed icon would
-        otherwise linger forever."""
-        destination = self.tmp / "aws"
-        destination.mkdir()
-        (destination / "stale-icon.svg").write_text("old", encoding="utf-8")
-        generated = self.tmp / "generated"
-        generated.mkdir()
-        (generated / "manifest.json").write_text("{}", encoding="utf-8")
-        routes._relocate_pack(generated, destination)
-        self.assertFalse((destination / "stale-icon.svg").exists())
-        self.assertTrue((destination / "manifest.json").is_file())
-
-    def test_a_leftover_staging_dir_is_cleared_first(self) -> None:
-        """An interrupted previous relocate leaves `<name>.new` behind; without
-        clearing it the move would nest inside it."""
-        destination = self.tmp / "aws"
-        staging = self.tmp / "aws.new"
-        staging.mkdir()
-        (staging / "junk").write_text("x", encoding="utf-8")
-        generated = self.tmp / "generated"
-        generated.mkdir()
-        (generated / "manifest.json").write_text("{}", encoding="utf-8")
-        routes._relocate_pack(generated, destination)
-        self.assertFalse(staging.exists())
-        self.assertTrue((destination / "manifest.json").is_file())
-        self.assertFalse((destination / "junk").exists())
-
-
-class TestProvisionAssetsWorker(unittest.TestCase):
-    """The icon-pack download worker. Runs on a worker thread, so its only
-    channel to the user is the provisioning state — it must never raise, and it
-    must not report success for a pack that did not land."""
-
-    def setUp(self) -> None:
-        self.tmp = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
-        self.config_dir = self.tmp / "sdpm"
-        self.config_dir.mkdir(parents=True)
-        routes._assets_state = engine.ProvisionState()
-        self.addCleanup(setattr, routes, "_assets_state", engine.ProvisionState())
-
-    def _run(self, *, force: bool = False, script_result=None, generate_manifest: bool = True):
-        """Drive the worker with the engine's script runner faked out."""
-        result = script_result or engine.EngineResult(returncode=0)
-
-        def _fake_script(source: str, script: str):
-            if result.returncode == 0:
-                # Always produce the output DIRECTORY so a relocate would
-                # succeed; only the manifest distinguishes a real download from
-                # a script that exited 0 having written nothing.
-                vendor = self.tmp / "vendor" / source
-                vendor.mkdir(parents=True, exist_ok=True)
-                if generate_manifest:
-                    (vendor / "manifest.json").write_text("{}", encoding="utf-8")
-            return result
-
-        with mock.patch.object(
-            routes.engine, "user_config_dir", return_value=self.config_dir
-        ), mock.patch.object(
-            routes.engine, "engine_tag", return_value="v0.3.8"
-        ), mock.patch.object(
-            routes.engine, "run_icon_script", side_effect=_fake_script
-        ), mock.patch.object(
-            routes.engine,
-            "icon_vendor_output",
-            side_effect=lambda source: self.tmp / "vendor" / source,
-        ):
-            routes._provision_assets(force)
-
-    def test_a_not_ready_engine_is_an_error_state_not_a_crash(self) -> None:
-        with mock.patch.object(routes.engine, "user_config_dir", return_value=None):
-            routes._provision_assets(False)
-        self.assertEqual(routes._assets_state.state, "error")
-        self.assertIn("not ready", routes._assets_state.log)
-
-    def test_a_successful_run_installs_every_pack_and_writes_the_marker(self) -> None:
-        self._run()
-        self.assertEqual(routes._assets_state.state, "done")
-        target = self.config_dir / "assets"
-        for source, _ in engine.ICON_SOURCES:
-            self.assertTrue((target / source / "manifest.json").is_file(), source)
-        marker = json.loads(
-            (target / engine.ICON_MARKER_FILENAME).read_text(encoding="utf-8")
-        )
-        self.assertEqual(marker["tag"], "v0.3.8")
-        self.assertTrue(all(marker["sources"].values()))
-
-    def test_a_failed_download_is_recorded_per_source_and_not_marked_done(self) -> None:
-        """Presentations work without icon packs, so a failure is reported rather
-        than fatal — but it must never be recorded as provisioned."""
-        self._run(script_result=engine.EngineResult(returncode=1, stderr="404"))
-        self.assertEqual(routes._assets_state.state, "error")
-        for source, _ in engine.ICON_SOURCES:
-            self.assertEqual(routes._assets_state.per_source[source], "error")
-        marker = json.loads(
-            (self.config_dir / "assets" / engine.ICON_MARKER_FILENAME).read_text(encoding="utf-8")
-        )
-        self.assertFalse(any(marker["sources"].values()))
-
-    def test_a_zero_exit_without_a_manifest_is_still_a_failure(self) -> None:
-        """The script can exit 0 having written an output dir but no manifest;
-        only the manifest proves the pack actually landed, so the run must NOT be
-        recorded as provisioned (otherwise it never self-heals on a retry)."""
-        self._run(generate_manifest=False)
-        self.assertEqual(routes._assets_state.state, "error")
-        for source, _ in engine.ICON_SOURCES:
-            self.assertEqual(routes._assets_state.per_source[source], "error")
-        marker = json.loads(
-            (self.config_dir / "assets" / engine.ICON_MARKER_FILENAME).read_text(encoding="utf-8")
-        )
-        self.assertFalse(any(marker["sources"].values()))
-
-    def test_an_already_provisioned_pack_is_skipped(self) -> None:
-        """Idempotence: the packs are large, so a re-run at the same engine tag
-        must not re-download them."""
-        self._run()
-        with mock.patch.object(
-            routes.engine, "user_config_dir", return_value=self.config_dir
-        ), mock.patch.object(
-            routes.engine, "engine_tag", return_value="v0.3.8"
-        ), mock.patch.object(
-            routes.engine, "run_icon_script"
-        ) as script:
-            routes._provision_assets(False)
-        script.assert_not_called()
-        self.assertEqual(routes._assets_state.state, "done")
-
-    def test_force_re_downloads_an_already_provisioned_pack(self) -> None:
-        self._run()
-        calls: list[str] = []
-
-        def _record(source: str, script: str):
-            calls.append(source)
-            vendor = self.tmp / "vendor" / source
-            vendor.mkdir(parents=True, exist_ok=True)
-            (vendor / "manifest.json").write_text("{}", encoding="utf-8")
-            return engine.EngineResult(returncode=0)
-
-        with mock.patch.object(
-            routes.engine, "user_config_dir", return_value=self.config_dir
-        ), mock.patch.object(
-            routes.engine, "engine_tag", return_value="v0.3.8"
-        ), mock.patch.object(
-            routes.engine, "run_icon_script", side_effect=_record
-        ), mock.patch.object(
-            routes.engine,
-            "icon_vendor_output",
-            side_effect=lambda source: self.tmp / "vendor" / source,
-        ):
-            routes._provision_assets(True)
-        self.assertEqual(calls, [s for s, _ in engine.ICON_SOURCES])
-
-    def test_an_install_failure_is_reported_and_does_not_abort_the_run(self) -> None:
-        """One pack failing to move must not prevent the other from installing."""
-        with mock.patch.object(routes, "_relocate_pack", side_effect=OSError("cross-device")):
-            self._run()
-        self.assertEqual(routes._assets_state.state, "error")
-        self.assertIn("could not be installed", routes._assets_state.log)
-
-    def test_an_uncreatable_assets_dir_is_an_error_state(self) -> None:
-        """A read-only config dir must become a reported error, not an unhandled
-        exception on the worker thread."""
-        real_mkdir = Path.mkdir
-        target = self.config_dir / "assets"
-
-        def _deny(self_path, *args, **kwargs):
-            if self_path == target:
-                raise OSError("read-only")
-            return real_mkdir(self_path, *args, **kwargs)
-
-        with mock.patch.object(
-            routes.engine, "user_config_dir", return_value=self.config_dir
-        ), mock.patch.object(
-            routes.engine, "engine_tag", return_value="v0.3.8"
-        ), mock.patch.object(
-            Path, "mkdir", _deny
-        ):
-            routes._provision_assets(False)
-        self.assertEqual(routes._assets_state.state, "error")
-        self.assertIn("cannot create", routes._assets_state.log)
-
-
-class TestAssetsLogTail(unittest.TestCase):
-    def test_the_log_is_bounded_so_a_long_run_cannot_grow_without_limit(self) -> None:
-        """The UI polls this state; an unbounded list would grow for the whole
-        download and be re-joined on every append."""
-        lines: list[str] = []
-        for i in range(900):
-            routes._record_assets_log(lines, f"line {i}")
-        self.assertEqual(len(lines), 400)
-        self.assertEqual(lines[-1], "line 899")
-
-
 class TestAssetsStatusRoute(_RoutesFixture):
     async def test_status_reports_every_source_and_the_engine_tag(self) -> None:
         with (
@@ -1754,43 +1618,26 @@ class TestAssetsStatusRoute(_RoutesFixture):
         self.assertFalse(body["ready"])
         self.assertFalse(any(body["provisioned"].values()))
 
-    async def test_provision_refuses_to_start_twice(self) -> None:
-        """One job at a time: a second POST while running must not spawn a
-        parallel download over the same target directory."""
-        with _enabled(True):
-            routes._assets_state.state = "running"
-            try:
-                with mock.patch.object(routes, "_provision_assets") as worker:
-                    resp = await self.client.post(self.url("/assets/provision"))
-                self.assertEqual(resp.status, 202)
-                self.assertEqual((await resp.json())["state"], "running")
-                worker.assert_not_called()
-            finally:
-                routes._assets_state.state = "idle"
-
-    async def test_provision_forwards_the_force_flag(self) -> None:
-        """``?force=true`` is what re-downloads an already-provisioned pack; if it
-        were dropped the endpoint would silently no-op for those users."""
-        seen: list[bool] = []
-        with _enabled(True), mock.patch.object(
-            routes, "_provision_assets", side_effect=seen.append
+    async def test_status_follows_the_setup_icons_step(self) -> None:
+        state = setup.ss.blank()
+        state["steps"]["icons"].update(
+            state="error",
+            error="the material icon download was refused: HTTPS download failed",
+            startedAt=1.0,
+            finishedAt=4.0,
+            detail={"perSource": {"aws": "done", "material": "error"}},
+        )
+        setup.ss.save(state)
+        with (
+            _enabled(True),
+            mock.patch.object(routes.engine, "user_config_dir", return_value=None),
+            mock.patch.object(routes.engine, "engine_tag", return_value="v0.3.8"),
         ):
-            resp = await self.client.post(self.url("/assets/provision?force=true"))
-            self.assertEqual(resp.status, 202)
-            await _await_detached(lambda: bool(seen))
-        routes._assets_state.state = "idle"
-        self.assertEqual(seen, [True])
-
-    async def test_provision_defaults_to_not_forcing(self) -> None:
-        seen: list[bool] = []
-        with _enabled(True), mock.patch.object(
-            routes, "_provision_assets", side_effect=seen.append
-        ):
-            resp = await self.client.post(self.url("/assets/provision"))
-            self.assertEqual(resp.status, 202)
-            await _await_detached(lambda: bool(seen))
-        routes._assets_state.state = "idle"
-        self.assertEqual(seen, [False])
+            body = await (await self.client.get(self.url("/assets"))).json()
+        self.assertEqual(body["state"], "error")
+        self.assertEqual(body["perSource"], {"aws": "done", "material": "error"})
+        self.assertIn("HTTPS download failed", body["log"])
+        self.assertEqual(body["elapsed"], 3)
 
 
 class TestAuditRedaction(unittest.TestCase):
@@ -1856,9 +1703,7 @@ class TestAuditRedaction(unittest.TestCase):
         self.assertLessEqual(len(seen["error"]), 200)
 
     def test_ordinary_values_pass_through_unchanged(self) -> None:
-        seen = self._capture(
-            operation="style_rename", resources="brand->brand-v2", outcome="ok"
-        )
+        seen = self._capture(operation="style_rename", resources="brand->brand-v2", outcome="ok")
         self.assertEqual(seen["resources"], "brand->brand-v2")
         self.assertEqual(seen["error"], "")
 

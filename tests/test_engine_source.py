@@ -639,7 +639,7 @@ class TestInstallEngine:
         with (
             self._patch_fetch(_benign_engine_tar()),
             mock.patch.object(
-                Path, "rename", autospec=True, side_effect=OSError("rename denied")
+                engine_source._host, "rename_with_retry", side_effect=OSError("rename denied")
             ) as rename,
             mock.patch.object(engine_source, "write_source_marker") as marker,
             mock.patch.object(engine_source, "_swap_in") as swap,
@@ -647,6 +647,7 @@ class TestInstallEngine:
             validate = mock.Mock()
             assert engine_source.install_engine(root, log, validate=validate) is False
 
+        # Through the retrying rename, so a brief Windows hold does not fail it.
         rename.assert_called_once_with(work / "unpacked" / "repo-abc123", work / "src")
         marker.assert_not_called()
         validate.assert_not_called()
