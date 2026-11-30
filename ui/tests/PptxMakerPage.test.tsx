@@ -398,7 +398,7 @@ function step(id: (typeof STEP_IDS)[number], over: Record<string, unknown> = {})
   return {
     id,
     state: 'pending',
-    optional: id === 'soffice',
+    optional: id === 'pdftoppm' || id === 'soffice',
     error: '',
     hint: null,
     elapsed: 0,

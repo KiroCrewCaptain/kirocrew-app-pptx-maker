@@ -1116,7 +1116,7 @@ class TestEngineRoutes(_RoutesFixture):
             ["preflight", "engine", "verify", "pdftoppm", "icons", "soffice"],
         )
         self.assertTrue(all(s["state"] == "pending" for s in body["steps"]))
-        self.assertEqual([s["id"] for s in body["steps"] if s["optional"]], ["soffice"])
+        self.assertEqual([s["id"] for s in body["steps"] if s["optional"]], ["pdftoppm", "soffice"])
 
     async def test_each_start_route_runs_the_setup_off_the_loop(self) -> None:
         for path, force in (
