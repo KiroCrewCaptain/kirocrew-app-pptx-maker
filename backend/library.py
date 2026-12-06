@@ -192,12 +192,41 @@ def list_styles() -> list[dict]:
     return out
 
 
+#: The engine's style directories, by what decides them. The library page re-reads an
+#: open style every 4 s, and the engine answers with the same directories each time:
+#: they follow the engine install, the home folder and three environment variables,
+#: none of which change while the gateway runs. Asking costs one engine process per
+#: poll. An empty answer (engine not ready) is never kept. The engine version is not
+#: in the key: it is pinned by this app's own code, so a new engine is a new module.
+_styles_dirs_cache: dict[tuple[object, ...], tuple[str, ...]] = {}
+
+
+def _styles_dirs() -> list[str]:
+    bundled = paths.engine_skill_dir() / "references" / "examples" / "styles"
+    key = (
+        str(paths.engine_python()),
+        str(bundled),
+        bundled.is_dir(),
+        str(Path.home()),
+        *(os.environ.get(var) for var in ("SDPM_STYLES_DIR", "XDG_CONFIG_HOME", "APPDATA")),
+    )
+    cached = _styles_dirs_cache.get(key)
+    if cached is not None:
+        return list(cached)
+    # shortcut: two first polls at once may each start one engine process; both
+    # store the same answer. Add a lock if concurrent first polls ever cost real time.
+    dirs = engine.load_lists().get("stylesDirs") or []
+    if dirs:
+        _styles_dirs_cache[key] = tuple(dirs)
+    return dirs
+
+
 def style_html(name: str) -> str | None:
     """One style's full HTML, or ``None`` when it does not exist.
 
     BLOCKING — call through ``off_loop``.
     """
-    dirs = engine.load_lists().get("stylesDirs") or []
+    dirs = _styles_dirs()
     path = _style_file_in_dirs(name, dirs)
     if path is None:
         return None
