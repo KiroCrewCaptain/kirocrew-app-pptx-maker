@@ -22,6 +22,7 @@ import { stubOpenChat } from './stubs/app-sdk'
 import {
   BOARD_WIDTH,
   DECK_TABS,
+  LIBRARY_STALE_MS,
   countBoardSlides,
   filterDecks,
   fuzzyMatch,
@@ -673,6 +674,46 @@ describe('PptxMakerPage', () => {
     await screen.findByTestId('page-header')
     await userEvent.click(screen.getByText('Library'))
     expect(await screen.findByText('brand')).toBeTruthy()
+  })
+
+  it('counts a style and a template written while the person was away, when the page is opened again', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      const { default: PptxMakerPage } = await import('../src/PptxMakerPage')
+      // The host's own default: a read is never stale on its own.
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
+      const page = () => (
+        <QueryClientProvider client={client}>
+          <PptxMakerPage />
+        </QueryClientProvider>
+      )
+      const count = (label: string) =>
+        screen
+          .getAllByTestId('stat-card')
+          .find((card) => card.textContent?.startsWith(label))
+          ?.querySelector('[data-testid="stat-card-value"]')?.textContent
+      const styles = [{ name: 'brand', source: 'user' }]
+      const templates = [{ name: 'corp', source: 'builtin' }]
+      mockApi.styles.mockResolvedValue({ styles })
+      mockApi.templates.mockResolvedValue({ templates })
+
+      const first = render(page())
+      await waitFor(() => expect(count('Styles')).toBe(String(styles.length)))
+      await waitFor(() => expect(count('Templates')).toBe(String(templates.length)))
+      first.unmount()
+
+      const moreStyles = [...styles, { name: 'agent-made', source: 'user' }]
+      const moreTemplates = [...templates, { name: 'agent-template', source: 'user' }]
+      mockApi.styles.mockResolvedValue({ styles: moreStyles })
+      mockApi.templates.mockResolvedValue({ templates: moreTemplates })
+      vi.setSystemTime(Date.now() + LIBRARY_STALE_MS + 1)
+      render(page())
+
+      await waitFor(() => expect(count('Styles')).toBe(String(moreStyles.length)))
+      await waitFor(() => expect(count('Templates')).toBe(String(moreTemplates.length)))
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('shows the deck output directory in settings', async () => {

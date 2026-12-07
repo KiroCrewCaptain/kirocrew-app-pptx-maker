@@ -30,7 +30,7 @@ import { pptxMakerApi, type StyleEntry, type TemplateEntry } from './api'
 import { BoardThumb } from './BoardFrame'
 import BoardFrame from './BoardFrame'
 import { caution } from './hostSdk'
-import { nameFromFilename, templateAccents } from './lib'
+import { LIBRARY_STALE_MS, nameFromFilename, templateAccents } from './lib'
 
 /**
  * Font specimen for the template's theme preview.
@@ -117,11 +117,13 @@ export default function LibraryPanel({ kind }: { kind: LibraryKind }) {
     queryKey: ['pptx-maker', 'styles'],
     queryFn: () => pptxMakerApi.styles(),
     enabled: isStyles,
+    staleTime: LIBRARY_STALE_MS,
   })
   const templatesQuery = useQuery({
     queryKey: ['pptx-maker', 'templates'],
     queryFn: () => pptxMakerApi.templates(),
     enabled: !isStyles,
+    staleTime: LIBRARY_STALE_MS,
   })
 
   const styles: StyleEntry[] = stylesQuery.data?.styles ?? []

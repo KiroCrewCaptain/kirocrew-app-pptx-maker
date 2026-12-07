@@ -43,7 +43,7 @@ import { pptxMakerApi } from './api'
 import DeckViewer from './DeckViewer'
 import LibraryPanel from './LibraryPanel'
 import SetupCard from './SetupCard'
-import { POLL_DECKS_MS, POLL_IDLE_MS, filterDecks } from './lib'
+import { LIBRARY_STALE_MS, POLL_DECKS_MS, POLL_IDLE_MS, filterDecks } from './lib'
 
 type MainView = 'decks' | 'library' | 'settings'
 type LibraryKind = 'styles' | 'templates'
@@ -226,10 +226,12 @@ export default function PptxMakerPage() {
   const stylesQuery = useQuery({
     queryKey: ['pptx-maker', 'styles'],
     queryFn: () => pptxMakerApi.styles(),
+    staleTime: LIBRARY_STALE_MS,
   })
   const templatesQuery = useQuery({
     queryKey: ['pptx-maker', 'templates'],
     queryFn: () => pptxMakerApi.templates(),
+    staleTime: LIBRARY_STALE_MS,
   })
   // Starting a deck before the engine is ready opens a chat on an engine agent
   // whose prompt file is not on disk yet, so the first turn fails; the deck buttons
