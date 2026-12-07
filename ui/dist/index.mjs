@@ -1396,6 +1396,10 @@ var POLL_DECKS_MS = 5e3;
 var POLL_DOC_MS = 5e3;
 var POLL_PROVISION_MS = 2500;
 var POLL_IDLE_MS = 15e3;
+/** How long a styles or templates list read counts as fresh. The host never ages a
+*  read on its own and the style agent writes styles in chat, so a list older than
+*  this is re-read when the page opens again or the tab is shown. */
+var LIBRARY_STALE_MS = 3e4;
 /** Slide preview aspect ratio (16:9), as a padding-bottom percentage. */
 var SLIDE_ASPECT = "56.25%";
 /** The style/art-direction board's intrinsic slide size, used to scale it to fit. */
@@ -4795,12 +4799,14 @@ function LibraryPanel({ kind }) {
 	const stylesQuery = useQuery({
 		queryKey: ["pptx-maker", "styles"],
 		queryFn: () => pptxMakerApi.styles(),
-		enabled: isStyles
+		enabled: isStyles,
+		staleTime: LIBRARY_STALE_MS
 	});
 	const templatesQuery = useQuery({
 		queryKey: ["pptx-maker", "templates"],
 		queryFn: () => pptxMakerApi.templates(),
-		enabled: !isStyles
+		enabled: !isStyles,
+		staleTime: LIBRARY_STALE_MS
 	});
 	const styles = stylesQuery.data?.styles ?? [];
 	const templates = templatesQuery.data?.templates ?? [];
@@ -5474,11 +5480,13 @@ function PptxMakerPage() {
 	const decks = useMemo(() => decksQuery.data?.decks ?? [], [decksQuery.data]);
 	const stylesQuery = useQuery({
 		queryKey: ["pptx-maker", "styles"],
-		queryFn: () => pptxMakerApi.styles()
+		queryFn: () => pptxMakerApi.styles(),
+		staleTime: LIBRARY_STALE_MS
 	});
 	const templatesQuery = useQuery({
 		queryKey: ["pptx-maker", "templates"],
-		queryFn: () => pptxMakerApi.templates()
+		queryFn: () => pptxMakerApi.templates(),
+		staleTime: LIBRARY_STALE_MS
 	});
 	const engineQuery = useQuery({
 		queryKey: ["pptx-maker", "engine"],

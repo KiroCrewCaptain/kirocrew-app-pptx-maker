@@ -15,6 +15,10 @@ export const POLL_DECKS_MS = 5000
 export const POLL_DOC_MS = 5000
 export const POLL_PROVISION_MS = 2500
 export const POLL_IDLE_MS = 15000
+/** How long a styles or templates list read counts as fresh. The host never ages a
+ *  read on its own and the style agent writes styles in chat, so a list older than
+ *  this is re-read when the page opens again or the tab is shown. */
+export const LIBRARY_STALE_MS = 30_000
 
 /** Slide preview aspect ratio (16:9), as a padding-bottom percentage. */
 export const SLIDE_ASPECT = '56.25%'
