@@ -32,8 +32,9 @@ app, so if they cannot find it, tell them to enable it first.
 
 ## How a deck gets built
 
-1. The agent calls `@sdpm/init_presentation` to create the deck directory.
-2. It writes `specs/brief.md`, then `specs/outline.md`, then the art direction.
+1. The agent calls `@sdpm/start_presentation`, which returns the engine's role
+   document, then `@sdpm/init_deck_workspace` to create the deck directory.
+2. It writes `specs/brief.md`, then the art direction, then `specs/outline.md`.
    The studio shows each file as it appears, so write them as you finish them
    rather than all at the end.
 3. Slides are composed one at a time into `slides/<slug>.json` and rendered to
@@ -66,8 +67,8 @@ preview fidelity — `.pptx` generation works without them.
 The app declares `macos`, `linux` and `windows`. The deck root is a setting in
 the app, so ask before assuming where `output.pptx` lands.
 
-The agents can also import an existing `.pptx` back to editable JSON
-(`@sdpm/pptx_to_json`), pull in an attachment (`@sdpm/import_attachment`),
-analyse a template (`@sdpm/analyze_template`) and search the asset sources
-(`@sdpm/search_assets`) — so restyling or extending a deck the user already has
-is in scope, not just building a new one.
+The agents can also read an attachment (`@sdpm/read_attachment`), including an
+existing `.pptx`, and import it into a deck as editable slides
+(`@sdpm/import_attachment`), analyse a template (`@sdpm/analyze_template`) and
+search the asset sources (`@sdpm/search_assets`) — so restyling or extending a
+deck the user already has is in scope, not just building a new one.

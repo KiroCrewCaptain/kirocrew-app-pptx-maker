@@ -139,6 +139,8 @@ class TestEditableInstallSurvivesTheSwap:
     Reproduced against real `uv`: after `mv staged engine`, the `.pth` still read
     `/private/tmp/.../staged/skill/src` and the import failed; re-running the editable
     step at the final path rewrote it to `.../engine/skill/src` and the import resolved.
+    The v0.21 layout keeps the same shape (the package is `sdpm/`, its editable finder
+    names `<root>/sdpm/sdpm`), re-checked against real `uv` after moving the tree.
 
     It is passed as `install_engine`'s `finalize` hook rather than called after
     `install_engine` returns, because the swap deletes the retired tree as soon as the
@@ -202,9 +204,10 @@ class TestEditableInstallSurvivesTheSwap:
 
         argv = calls[0]
         assert "--editable" in argv
-        assert argv[argv.index("--editable") + 1] == str(tmp_path / "skill")
-        # And the interpreter it installs INTO is the tree's own venv.
-        assert str(tmp_path / "mcp-local" / ".venv") in argv[argv.index("--python") + 1]
+        assert argv[argv.index("--editable") + 1] == str(tmp_path / "sdpm")
+        # And the interpreter it installs INTO is the tree's own venv, the workspace's
+        # `.venv` at the tree root.
+        assert str(tmp_path / ".venv") in argv[argv.index("--python") + 1]
 
 
 class TestResolveUv:
@@ -407,7 +410,7 @@ class TestEnsureVenv:
     def test_sync_selects_compatible_cpython_but_editable_uses_the_engine_venv(
         self, tmp_path: Path, monkeypatch, implementation, version, use_host
     ):
-        (tmp_path / "mcp-local").mkdir()
+        (tmp_path / "servers" / "local").mkdir(parents=True)
         host_python = str(tmp_path / "Kiro Crew" / "python")
         monkeypatch.setattr(
             provision,
@@ -430,16 +433,29 @@ class TestEnsureVenv:
             provision.paths.venv_python(tmp_path)
         )
 
-    def test_a_checkout_without_mcp_local_is_refused(self, tmp_path: Path):
+    def test_a_checkout_without_the_local_server_is_refused(self, tmp_path: Path):
         """Guards against building against a tree that is not the engine."""
         log: list[str] = []
         with mock.patch.object(provision, "_run") as run:
             assert provision._ensure_venv(tmp_path, log, "/opt/uv") is False
         assert not run.called
-        assert any("mcp-local" in line for line in log)
+        assert any("servers/local" in line for line in log)
+
+    def test_the_sync_installs_the_local_server_member_of_the_workspace(self, tmp_path: Path):
+        """The engine is one uv workspace: `--project servers/local` installs that
+        member's dependencies from the root lock into the workspace's `.venv`, which is
+        the venv `paths.venv_dir` and the agents' `uv run --directory servers/local` use."""
+        (tmp_path / "servers" / "local").mkdir(parents=True)
+        with mock.patch.object(provision, "_run", return_value=(0, "")) as run:
+            assert provision._ensure_venv(tmp_path, [], "/opt/uv") is True
+        sync = run.call_args_list[0]
+        argv = sync.args[0]
+        assert argv[argv.index("--project") + 1] == str(tmp_path / "servers" / "local")
+        assert sync.kwargs["cwd"] == str(tmp_path)
+        assert provision.paths.venv_dir(tmp_path) == tmp_path / ".venv"
 
     def test_a_failed_dependency_resolve_stops_before_the_skill_install(self, tmp_path: Path):
-        (tmp_path / "mcp-local").mkdir()
+        (tmp_path / "servers" / "local").mkdir(parents=True)
         log: list[str] = []
         with mock.patch.object(provision, "_run", return_value=(1, "resolution failed")) as run:
             assert provision._ensure_venv(tmp_path, log, "/opt/uv") is False
@@ -449,7 +465,7 @@ class TestEnsureVenv:
     def test_both_uv_calls_use_the_resolved_absolute_path(self, tmp_path: Path):
         """Never the bare name `uv`: the gateway's PATH may not carry the venv's
         scripts dir (installed service), and a frozen bundle has none at all."""
-        (tmp_path / "mcp-local").mkdir()
+        (tmp_path / "servers" / "local").mkdir(parents=True)
         resolved = "/opt/kirocrew/uv"
         with mock.patch.object(provision, "_run", return_value=(0, "")) as run:
             assert provision._ensure_venv(tmp_path, [], resolved) is True
@@ -460,7 +476,7 @@ class TestEnsureVenv:
     def test_the_skill_package_is_installed_editable(self, tmp_path: Path):
         """A non-editable install drops the engine's sibling data dirs (bundled
         templates and styles), so they would silently go missing."""
-        (tmp_path / "mcp-local").mkdir()
+        (tmp_path / "servers" / "local").mkdir(parents=True)
         log: list[str] = []
         with mock.patch.object(provision, "_run", return_value=(0, "")) as run:
             assert provision._ensure_venv(tmp_path, log, "/opt/uv") is True
@@ -469,7 +485,7 @@ class TestEnsureVenv:
         assert "--editable" in install_argv
 
     def test_a_failed_skill_install_fails_provisioning(self, tmp_path: Path):
-        (tmp_path / "mcp-local").mkdir()
+        (tmp_path / "servers" / "local").mkdir(parents=True)
         log: list[str] = []
         with mock.patch.object(provision, "_run", side_effect=[(0, ""), (1, "wheel build failed")]):
             assert provision._ensure_venv(tmp_path, log, "/opt/uv") is False
@@ -477,8 +493,8 @@ class TestEnsureVenv:
 
     def test_no_uv_call_can_re_resolve_the_engine_lock(self, tmp_path: Path):
         """A plain `uv sync` or `uv run` re-resolves a `uv.lock` uv judges stale, which can
-        install an `mcp` 2.x without the `FastMCP` the engine imports."""
-        (tmp_path / "mcp-local").mkdir()
+        install an `mcp` major the engine cannot import."""
+        (tmp_path / "servers" / "local").mkdir(parents=True)
         with mock.patch.object(provision, "_run", return_value=(0, "")) as run:
             assert provision._ensure_venv(tmp_path, [], "/opt/uv") is True
         assert run.call_args_list[0].args[0][:3] == ["/opt/uv", "sync", "--frozen"]
@@ -500,6 +516,37 @@ def _rendered(values: dict[str, str] | None = None) -> list[tuple[str, dict]]:
 
 def _sdpm_env(data: dict) -> dict:
     return data["mcpServers"]["sdpm"]["env"]
+
+
+#: The tools the pinned engine's ACP MCP server (``servers/local/server_acp.py`` at
+#: ``ENGINE_COMMIT``) registers, as its ``tools/list`` answered with
+#: ``SDPM_LOCAL_COMPOSE`` unset. Moves with the engine pin.
+_ENGINE_ACP_TOOLS = frozenset(
+    {
+        "analyze_template",
+        "apply_style",
+        "arch_diagram",
+        "check_specs",
+        "code_to_slide",
+        "generate_pptx",
+        "grid",
+        "hearing",
+        "import_attachment",
+        "init_deck_workspace",
+        "list_guides",
+        "list_styles",
+        "list_templates",
+        "read_attachment",
+        "read_guides",
+        "run_python",
+        "run_style_python",
+        "search_assets",
+        "start_composing",
+        "start_presentation",
+        "start_style",
+        "start_translation",
+    }
+)
 
 
 class TestOnAGatewayThatRendersAFixedLaunch:
@@ -623,17 +670,76 @@ class TestRenderAgents:
         for name, data in _rendered():
             args = data["mcpServers"]["sdpm"]["args"]
             assert Path(args[args.index("--directory") + 1]) == provision.paths.engine_mcp_dir()
-            for uri in [data["prompt"], *data["resources"]]:
+            uris = [*data["resources"]]
+            if data["prompt"].startswith("file://"):
+                uris.append(data["prompt"])
+            for uri in uris:
                 target = Path(uri.removeprefix("file://"))
                 assert (
                     engine_root in target.parents or target.parent == provision.APP_ROOT / "prompts"
                 ), (name, uri)
 
-    def test_each_template_renders_to_the_built_ins_config(self, tmp_path: Path):
+    def test_the_composer_and_style_prompts_are_the_engines_own(self):
+        """Since v0.21 each role's prompt is one line naming its entry tool, shipped
+        beside the engine's own ACP agents (``servers/local/.kiro/acp-agents/prompts``);
+        the role document itself comes back from that tool."""
+        prompts = provision.paths.engine_mcp_dir() / ".kiro" / "acp-agents" / "prompts"
+        rendered = dict(_rendered())
+        for name, prompt in (
+            ("pptx-maker-composer.json", "composer.md"),
+            ("pptx-maker-style.json", "style.md"),
+        ):
+            assert Path(rendered[name]["prompt"].removeprefix("file://")) == prompts / prompt
+
+    def test_spec_and_vibe_state_their_interaction_mode(self):
+        """The engine has one orchestrator role for both; the mode the user picked is
+        the ``Interaction mode:`` token its role document defines (``dialogue`` for
+        Spec, ``fast`` for Vibe), so each agent's prompt states it before anything else."""
+        rendered = dict(_rendered())
+        for name, mode in (("pptx-maker-spec.json", "dialogue"), ("pptx-maker-vibe.json", "fast")):
+            prompt = rendered[name]["prompt"]
+            assert prompt.startswith(f"Interaction mode: {mode}\n"), name
+            assert "start_presentation()" in prompt, name
+
+    def test_every_engine_tool_a_template_names_is_one_the_pinned_server_registers(self):
+        """A tool the engine no longer has is silently absent from the agent; the
+        v0.21 server dropped seven of the names the previous templates listed."""
+        for name, data in _rendered():
+            named = {t.split("/", 1)[1] for t in data["tools"] if t.startswith("@sdpm/")}
+            assert named, name
+            assert named <= _ENGINE_ACP_TOOLS, (name, sorted(named - _ENGINE_ACP_TOOLS))
+            # Kiro Crew's chat renders nothing for the engine's question card; the app's
+            # own prompt asks with `[OPTIONS: …]` instead (prompts/spec-studio.md).
+            assert "hearing" not in named, name
+
+    def test_each_agent_starts_from_its_role_entry_tool(self):
+        rendered = dict(_rendered())
+        for name, entry in (
+            ("pptx-maker-spec.json", "start_presentation"),
+            ("pptx-maker-vibe.json", "start_presentation"),
+            ("pptx-maker-composer.json", "start_composing"),
+            ("pptx-maker-style.json", "start_style"),
+        ):
+            assert f"@sdpm/{entry}" in rendered[name]["tools"], name
+
+    def test_the_engine_server_never_fetches_icons_on_its_own(self):
+        """The engine's MCP server would download both icon catalogs unpinned (a plain
+        ``urlopen`` and a ``git clone``) into its own tree when none is installed. The
+        packs come from the setup's pinned archives (``backend/icon_packs.py``), as with
+        every earlier engine, so every template turns that start-up install off."""
+        for name, data in _rendered():
+            assert _sdpm_env(data)["SDPM_AUTO_INSTALL_ASSETS"] == "0", name
+
+    def test_each_template_keeps_the_built_ins_identity_and_launch(self, tmp_path: Path):
         """The four templates the built-in shipped (``tests/fixtures/builtin-agents``),
         rendered with the built-in's own placeholder values, and these templates
-        rendered with the host's, are the same config: an adopted user's agents
-        start the same server, from the same engine, with the same prompts.
+        rendered with the host's, are the same agents: an adopted user's agents keep
+        their names, descriptions, welcome text, model and sub-agent settings, and
+        start the same server command from the same directory with the same ``PATH``.
+
+        The engine re-pin to v0.21 moved what the server is TOLD (its prompts, the
+        role documents it fetches, its tool names), so those are not compared, and it
+        adds one env entry (``SDPM_AUTO_INSTALL_ASSETS``, see above).
 
         Separators are compared folded, since a template joins a subpath to
         ``{APP_DATA}`` with ``/``. The managed tool dir exists, because the built-in
@@ -661,10 +767,19 @@ class TestRenderAgents:
         rendered = dict(_rendered())
         assert sorted(rendered) == sorted(p.name for p in fixtures.glob("*.json"))
         for name, data in rendered.items():
-            builtin = (fixtures / name).read_text(encoding="utf-8")
+            text = (fixtures / name).read_text(encoding="utf-8")
             for placeholder, value in builtin_values.items():
-                builtin = builtin.replace(placeholder, json.dumps(value)[1:-1])
-            assert _folded(data) == _folded(json.loads(builtin)), name
+                text = text.replace(placeholder, json.dumps(value)[1:-1])
+            ours, builtin = _folded(data), _folded(json.loads(text))
+            for key in ("name", "description", "welcomeMessage", "model", "toolsSettings"):
+                assert ours.get(key) == builtin.get(key), (name, key)
+            assert set(ours["mcpServers"]) == set(builtin["mcpServers"]) == {"sdpm"}, name
+            server, builtin_server = ours["mcpServers"]["sdpm"], builtin["mcpServers"]["sdpm"]
+            for key in ("command", "args", "timeout"):
+                assert server[key] == builtin_server[key], (name, key)
+            added = {k: v for k, v in server["env"].items() if k not in builtin_server["env"]}
+            assert added == {"SDPM_AUTO_INSTALL_ASSETS": "0"}, name
+            assert {k: server["env"][k] for k in builtin_server["env"]} == builtin_server["env"]
 
     def test_the_mcp_server_path_finds_the_managed_tool(self):
         """The rendered MCP ``env.PATH`` is the ONLY place a managed tool is visible.
@@ -910,7 +1025,7 @@ class TestProvision:
     def test_a_rebuild_starts_from_a_clean_venv(self, tmp_path: Path):
         """The verify step asks for a rebuild after it failed on this venv; uv would
         otherwise keep a venv whose interpreter it cannot start."""
-        venv_dir = tmp_path / "engine" / "mcp-local" / ".venv"
+        venv_dir = tmp_path / "engine" / ".venv"
         venv_dir.mkdir(parents=True)
         (venv_dir / "pyvenv.cfg").write_text("home = /gone\n", encoding="utf-8")
         seen: list[bool] = []
@@ -930,7 +1045,7 @@ class TestProvision:
 
     def test_a_venv_in_use_is_left_whole(self, tmp_path: Path):
         """Windows refuses to move a venv a running engine holds; nothing is deleted."""
-        venv_dir = tmp_path / "engine" / "mcp-local" / ".venv"
+        venv_dir = tmp_path / "engine" / ".venv"
         (venv_dir / "Lib").mkdir(parents=True)
         (venv_dir / "Lib" / "held.pyd").write_bytes(b"x")
         log: list[str] = []
@@ -948,7 +1063,7 @@ class TestProvision:
         python = provision.paths.venv_python(root)
         python.parent.mkdir(parents=True)
         python.write_text("#!/bin/sh", encoding="utf-8")
-        (root / "mcp-local" / ".venv" / "pyvenv.cfg").write_text(
+        (root / ".venv" / "pyvenv.cfg").write_text(
             f"home = {tmp_path / 'moved-away'}\n", encoding="utf-8"
         )
         assert provision._venv_ready(root) is False

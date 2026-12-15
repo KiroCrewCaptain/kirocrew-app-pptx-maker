@@ -339,7 +339,8 @@ class TestVerify:
         assert not state["verified"]
 
     def test_the_snippet_imports_what_the_mcp_server_needs(self) -> None:
-        for name in ("import sdpm", "from mcp.server.fastmcp import FastMCP", "pypdfium2", "PIL"):
+        # `server_acp.py` builds its server on `mcp.server.mcpserver.MCPServer` (mcp 2.x).
+        for name in ("import sdpm", "from mcp.server.mcpserver import MCPServer", "pypdfium2", "PIL"):
             assert name in setup._VERIFY_SNIPPET
         assert "sdpm.api.generate(" in setup._VERIFY_SNIPPET
 
@@ -402,6 +403,25 @@ class TestPdftoppm:
         assert "the sample PDF could not be written: OSError: read-only" in outcome.error
         assert outcome.hint == {"code": setup.HINT_RETRY}
         assert not state["steps"]["engine"]["detail"].get("rebuild")
+
+    def test_a_launcher_left_by_an_earlier_engine_layout_is_rewritten(
+        self, monkeypatch, app_ctx
+    ) -> None:
+        """A managed launcher that still names the previous engine interpreter is an
+        executable file, so it reads as installed, but every thumbnail fails with it.
+        The step is not "still done" then, so a setup run rewrites it."""
+        state = ss.blank()
+        state["steps"]["pdftoppm"]["state"] = ss.DONE
+        managed = str(setup.paths.preview_tools_bin() / "pdftoppm")
+        monkeypatch.setattr(engine, "optional_dep_path", lambda name: managed)
+        monkeypatch.setattr(preview_tools, "pdftoppm_installed", lambda: True)
+        monkeypatch.setattr(preview_tools, "pdftoppm_current", lambda: True)
+        assert setup._pdftoppm_still_done(state) is True
+        monkeypatch.setattr(preview_tools, "pdftoppm_current", lambda: False)
+        assert setup._pdftoppm_still_done(state) is False
+        # A poppler the host has is not this app's launcher, so it is not re-checked.
+        monkeypatch.setattr(engine, "optional_dep_path", lambda name: "/usr/bin/pdftoppm")
+        assert setup._pdftoppm_still_done(state) is True
 
 
 class TestIconsStep:

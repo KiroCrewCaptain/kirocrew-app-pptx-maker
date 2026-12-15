@@ -3,9 +3,9 @@
 The engine refuses to compose a slide without its icon packs, and its own two
 download scripts each had a gap that made a first install fail on a stock machine:
 
-* ``download_aws_icons.py`` fetches the AWS Architecture Icons zip with a plain
+* the AWS installer fetches the AWS Architecture Icons zip with a plain
   ``urlopen`` and checks nothing about what arrived;
-* ``download_material_icons.py`` runs ``git clone`` on the unpinned ``main``
+* the Material installer runs ``git clone`` on the unpinned ``main``
   branch of ``marella/material-symbols``, so it fails outright on a machine with
   no ``git`` (a fresh Windows or Amazon Linux host) and installs whatever that
   branch holds today everywhere else.
@@ -23,10 +23,15 @@ here instead, pinned by its sha256 and exact size:
   license, and AWS offers the set for drawing architecture diagrams with no grant to
   redistribute it, so it is not bundled.
 
-Then the engine's OWN script builds the pack from that local file, inside the
-engine venv and the gateway's sandbox, through a fixed snippet that replaces only
-the script's one network step. The manifest the engine reads is therefore exactly
-what its script writes; only where the bytes come from changed.
+Then the engine's OWN installer (``sdpm.knowledge.assets.download``, reached
+through the per-source script that wraps it) builds the pack from that local file,
+inside the engine venv and the gateway's sandbox, through a fixed snippet that
+replaces only the installer's one network step. The manifest the engine reads is
+therefore exactly what its installer writes; only where the bytes come from changed.
+
+The engine's MCP server would also start this installer on its own, unpinned, in
+the background when no pack is installed; the agent templates turn that off
+(``SDPM_AUTO_INSTALL_ASSETS=0``), so the packs come only from here, as before.
 
 The finished pack is moved into the engine's user config dir (which survives an
 app update, unlike the engine tree) by :func:`relocate_pack`, which never removes
@@ -73,8 +78,8 @@ class IconArchive:
 
 #: The archive each engine script names, pinned by digest and exact length.
 #:
-#: ``aws``: the URL ``download_aws_icons.py`` itself names at the pinned engine
-#: commit. Its path carries the content hash AWS's asset store gave it, and the
+#: ``aws``: the URL the engine's installer itself names at the pinned engine commit
+#: (``ASSET_PACKAGE_URL`` in ``sdpm/sdpm/knowledge/assets/download.py``). Its path carries the content hash AWS's asset store gave it, and the
 #: bytes were measured twice, a day apart, with the same digest::
 #:
 #:     curl -sf -o icons.zip "$URL" && sha256sum icons.zip && wc -c < icons.zip
@@ -82,7 +87,7 @@ class IconArchive:
 #: ``material``: bundled. It is the published ``@material-symbols/svg-400`` 0.49.0
 #: archive of the same repository's ``svg/400`` tree (Apache-2.0, by the repository's
 #: own author), kept byte for byte. Its ``outlined/`` folder is the
-#: ``svg/400/outlined`` folder the engine's script clones, without needing ``git``.
+#: ``svg/400/outlined`` folder the engine's installer clones, without needing ``git``.
 #: The digest was measured the same way, and the publisher's own ``sha512``
 #: integrity for that version matched the bytes. Shipping it means no package
 #: registry is ever asked, so no registry configuration or credential is read either.
@@ -111,37 +116,47 @@ BUILD_TIMEOUT = 300
 #: Escape hatch for tests and CI, as for the engine archive: never reach the network.
 SKIP_DOWNLOAD_ENV = "KIROCREW_PPTX_SKIP_ENGINE_DOWNLOAD"
 
-# The engine's own script, run with its one network step replaced by the verified
+# The engine's own installer, run with its one network step replaced by the verified
 # local archive. Fixed source; the only inputs are three paths this module derives.
-# `urlopen(url).read()` is the whole of the script's download, so a stand-in that
-# returns the archive's bytes leaves every other line of `main()` as published.
+#
+# Since v0.21 each per-source script (`sdpm/scripts/download_*_icons.py`) is a thin
+# wrapper: it puts the engine's package root on `sys.path` and hands over to
+# `sdpm.knowledge.assets.download`, which holds the installer itself. The wrapper is
+# imported first, so `sdpm` resolves to the engine tree the script belongs to, and the
+# stand-in is then set on the installer's module, where the network call is made.
+# `install_assets([source], dest=base)` writes the pack to `base/<source>`, which is
+# *out* (`build_root()/<source>`).
+#
+# `urlopen(url).read()` is the whole of the AWS download, so a stand-in that returns
+# the archive's bytes leaves every other line of the installer as published.
 _AWS_SNIPPET = (
     "import io, sys\n"
     "from pathlib import Path\n"
     "scripts, archive, out = (Path(a) for a in sys.argv[1:4])\n"
     "sys.path.insert(0, str(scripts))\n"
-    "import download_aws_icons as script\n"
-    "script.ASSETS_DIR = out\n"
+    "import download_aws_icons\n"
+    "import sdpm.knowledge.assets.download as script\n"
     "script.urlopen = lambda _url: io.BytesIO(archive.read_bytes())\n"
-    "script.main()\n"
+    "script.install_assets(['aws'], dest=out.parent)\n"
 )
 
-# The Material script's network step is two `git` calls: a sparse clone into a temp
+# The Material installer's network step is two `git` calls: a sparse clone into a temp
 # dir, then `sparse-checkout set svg/400/outlined`. The stand-in answers the clone by
 # writing that folder from the verified Material archive (its `package/outlined/*.svg`
 # members, each name and size checked, nothing else extracted) and refuses any other
-# command, so `main()` then reads the same folder it would have cloned.
+# command, so the installer then reads the same folder it would have cloned.
 _MATERIAL_SNIPPET = (
     "import re, sys, tarfile, types\n"
     "from pathlib import Path\n"
     "scripts, archive, out = (Path(a) for a in sys.argv[1:4])\n"
     "sys.path.insert(0, str(scripts))\n"
-    "import download_material_icons as script\n"
+    "import download_material_icons\n"
+    "import sdpm.knowledge.assets.download as script\n"
     "NAME = re.compile(r'[a-z0-9_]+(?:-fill)?[.]svg')\n"
     "LIMIT = 1 << 20\n"
     "def run(argv, **_kwargs):\n"
     "    if argv[:2] == ['git', 'clone']:\n"
-    "        folder = Path(argv[-1]) / script.SVG_SUBDIR\n"
+    "        folder = Path(argv[-1]) / script.MATERIAL_SVG_SUBDIR\n"
     "        folder.mkdir(parents=True)\n"
     "        with tarfile.open(archive, 'r:gz') as tar:\n"
     "            for member in tar:\n"
@@ -155,8 +170,7 @@ _MATERIAL_SNIPPET = (
     "        return None\n"
     "    raise RuntimeError('the icon build ran an unexpected command')\n"
     "script.subprocess = types.SimpleNamespace(run=run)\n"
-    "script.ASSETS_DIR = out\n"
-    "script.main()\n"
+    "script.install_assets(['material'], dest=out.parent)\n"
 )
 
 _SNIPPETS: dict[str, str] = {"aws": _AWS_SNIPPET, "material": _MATERIAL_SNIPPET}

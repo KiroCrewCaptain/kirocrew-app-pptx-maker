@@ -28,20 +28,21 @@ _UV_ERROR = (
 )
 # Shaped like the uv output in the report, with its `error:` line last.
 _UV_RESOLVE_OUTPUT = (
-    "Using CPython 3.15.2\nCreating virtual environment at: mcp-local/.venv\n" + _UV_ERROR
+    "Using CPython 3.15.2\nCreating virtual environment at: .venv\n" + _UV_ERROR
 )
 # What uv prints first when it is handed an interpreter path.
 _UV_PATH_PREAMBLE = (
     "Using CPython 3.12.16 interpreter at: "
     "C:\\Users\\someone\\AppData\\Local\\Programs\\Kiro Crew\\resources\\python\\python.exe\n"
-    "Creating virtual environment at: mcp-local\\.venv\n"
+    "Creating virtual environment at: .venv\n"
 )
 
 
-def _engine_tar(*, with_mcp_local: bool = True) -> bytes:
+def _engine_tar(*, with_local_server: bool = True) -> bytes:
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w:gz") as tar:
-        names = ["repo-abc123"] + (["repo-abc123/mcp-local"] if with_mcp_local else [])
+        server = ["repo-abc123/servers", "repo-abc123/servers/local"]
+        names = ["repo-abc123"] + (server if with_local_server else [])
         for name in names:
             info = tarfile.TarInfo(name)
             info.type = tarfile.DIRTYPE
@@ -75,11 +76,11 @@ def ladder(tmp_path: Path):
 _CASES = {
     "uv missing": (None, None, [], "`uv` could not be found"),
     "download refused": (None, "REFUSING the engine archive: timeout", [], "REFUSING"),
-    "archive without mcp-local": (
-        _engine_tar(with_mcp_local=False),
+    "archive without servers/local": (
+        _engine_tar(with_local_server=False),
         None,
         [],
-        "the engine archive has no mcp-local directory",
+        "the engine archive has no servers/local directory",
     ),
     "dependency resolve in staging": (
         _engine_tar(),
@@ -121,7 +122,7 @@ def test_a_missing_venv_after_a_pinned_tree_names_its_cause(ladder: Path) -> Non
     with mock.patch.object(provision, "_ensure_engine", return_value=True):
         outcome = provision.provision_engine()
     assert outcome.ok is False
-    assert outcome.error == "the engine checkout has no mcp-local directory"
+    assert outcome.error == "the engine checkout has no servers/local directory"
 
 
 def test_an_os_error_during_install_names_its_cause(ladder: Path) -> None:

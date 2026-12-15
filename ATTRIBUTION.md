@@ -38,16 +38,21 @@ interpreter by path when it matches, otherwise asks uv for CPython 3.12 under
 the existing Python download policy. Editable installs use the engine venv's
 own interpreter.
 
-The engine's two icon scripts (`skill/scripts/download_aws_icons.py` and
-`download_material_icons.py`, MIT-0) are copied byte for byte from the pinned
+The engine's two icon scripts (`sdpm/scripts/download_aws_icons.py` and
+`download_material_icons.py`), the installer they wrap
+(`sdpm/sdpm/knowledge/assets/download.py`) and the two package `__init__.py`
+files on its import path, all MIT-0, are copied byte for byte from the pinned
 commit into `tests/fixtures/engine-scripts/`, as test fixtures only: the setup
 runs the installed engine's own copies, and the tests run these to prove the
-fixed snippets in `backend/icon_packs.py` still fit them. An engine upgrade
-updates them with the pin.
+fixed snippets in `backend/icon_packs.py` still fit them. The two modules the
+installer imports and the tests do not need (`sdpm.config` and the
+`sdpm.knowledge.assets` package) are stand-ins written for the tests, in
+`tests/fixtures/engine-stubs/`, not copies. An engine upgrade updates the
+fixtures with the pin.
 
 ## Icon sets
 
-The engine's scripts name two icon sets, each pinned by sha256 and size in
+The engine's icon installer names two icon sets, each pinned by sha256 and size in
 `backend/icon_packs.py`:
 
 - Google's Material Symbols ship in this repository, in

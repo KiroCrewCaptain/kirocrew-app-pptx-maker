@@ -11,7 +11,8 @@ directory looks like this (the engine's layout, not ours):
       slides/<slug>.json         # one per slide, once composed
       compose/<slug>_<epoch>.json  # render payloads, newest epoch wins
       compose/defs_<epoch>.json    # shared SVG defs for the deck
-      preview/page<N>-*.png      # optional rasterized thumbnails
+      preview/<slug>.png         # optional rasterized thumbnails (engine v0.21+)
+      preview/page<N>-*.png      # the same, as engines before v0.21 named them
       output.pptx                # the finished file
 
 Everything here is BLOCKING (``iterdir``/``glob``/``stat``/small file reads over
@@ -406,23 +407,30 @@ def _slide_order(deck_dir: Path) -> list[str]:
         return []
 
 
-def _previews_by_page(deck_dir: Path) -> dict[int, str]:
-    """Rasterized preview filenames keyed by 1-based page number."""
+def _preview_pngs(deck_dir: Path) -> tuple[dict[int, str], set[str]]:
+    """Rasterized preview filenames: keyed by 1-based page number, and every PNG name.
+
+    The engine names a slide's preview ``preview/<slug>.png`` since v0.21 and named
+    it ``preview/page<N>-<title>.png`` before, and a deck made with an older engine
+    keeps its files, so both are read. The page map serves the older names only.
+    """
     preview_dir = paths.contained_deck_dir(deck_dir, "preview")
-    out: dict[int, str] = {}
+    by_page: dict[int, str] = {}
+    pngs: set[str] = set()
     if preview_dir is None:
-        return out
+        return by_page, pngs
     try:
         names = os.listdir(preview_dir)
     except OSError:
-        return out
+        return by_page, pngs
     for name in names:
         if not name.endswith(".png"):
             continue
+        pngs.add(name)
         match = _PAGE_RE.match(name)
         if match:
-            out[int(match.group(1))] = name
-    return out
+            by_page[int(match.group(1))] = name
+    return by_page, pngs
 
 
 def deck_detail(deck_id: str) -> dict | None:
@@ -440,7 +448,7 @@ def deck_detail(deck_id: str) -> dict | None:
         return None
 
     compose_by_slug, defs_file = _index_compose_dir(paths.contained_deck_dir(deck_dir, "compose"))
-    previews = _previews_by_page(deck_dir)
+    previews, preview_names = _preview_pngs(deck_dir)
     slides_dir = paths.contained_deck_dir(deck_dir, "slides")
 
     slides: list[SlideRef] = []
@@ -450,7 +458,10 @@ def deck_detail(deck_id: str) -> dict | None:
             continue
         page += 1
         compose_name = compose_by_slug.get(slug)
-        preview_name = previews.get(page)
+        # The slug-named preview is the current engine's; the page-numbered one is
+        # what an older engine left, and its numbering can be stale after a re-order.
+        by_slug = f"{slug}.png"
+        preview_name = by_slug if by_slug in preview_names else previews.get(page)
         # The slug is screened HERE as well as in `_preview_url`, because it is not
         # only a URL segment — it is also the slide's rendered LABEL, so a
         # credential-shaped slug leaks through the `slug` field even when both URLs

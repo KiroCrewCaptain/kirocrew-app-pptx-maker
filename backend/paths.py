@@ -75,6 +75,17 @@ def engine_root() -> Path:
     return app_root() / "vendor" / _ENGINE_DIRNAME
 
 
+def venv_dir(root: Path) -> Path:
+    """The engine venv inside *root*: the uv workspace's ``.venv``, at the tree root.
+
+    The engine is one uv workspace with one lock, and ``uv sync --project
+    servers/local`` installs that member's dependencies into the WORKSPACE's
+    ``.venv``, not a per-member one. Root-parameterized for the same reason as
+    :func:`venv_python`.
+    """
+    return root / ".venv"
+
+
 def venv_python(root: Path) -> Path:
     """The engine venv's interpreter inside *root*, in this platform's venv layout.
 
@@ -89,7 +100,7 @@ def venv_python(root: Path) -> Path:
     interpreter path that does not exist, so provisioning could never succeed —
     and one caller had already grown a private Windows workaround instead.
     """
-    venv = root / "mcp-local" / ".venv"
+    venv = venv_dir(root)
     if platform_compat.IS_WINDOWS:
         return venv / "Scripts" / "python.exe"
     return venv / "bin" / "python"
@@ -123,13 +134,13 @@ def preview_tools_bin() -> Path:
 
 
 def engine_mcp_dir() -> Path:
-    """The engine's MCP project dir — the cwd every engine call uses."""
-    return engine_root() / "mcp-local"
+    """The engine's MCP project dir (``servers/local``) — the cwd every engine call uses."""
+    return engine_root() / "servers" / "local"
 
 
 def engine_skill_dir() -> Path:
-    """The engine's bundled skill tree (styles, templates, icon scripts)."""
-    return engine_root() / "skill"
+    """The engine's ``sdpm`` package root (styles, templates, guides, icon scripts)."""
+    return engine_root() / "sdpm"
 
 
 def engine_config_path() -> Path:

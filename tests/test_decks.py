@@ -332,6 +332,24 @@ class TestDeckDetail(_DeckTree):
             detail["slides"][1]["previewUrl"], "preview/20260101-png/preview/page2-two.png"
         )
 
+    def test_preview_png_matched_by_slug(self) -> None:
+        """The engine names each slide's preview ``preview/<slug>.png`` since v0.21; a
+        stale page-numbered file an older engine left loses to it, since page numbers
+        shift when slides are reordered."""
+        deck = self._deck("20260101-slug")
+        self._write(deck / "specs" / "outline.md", "- [one]\n- [two]\n")
+        self._write(deck / "slides" / "one.json", "{}")
+        self._write(deck / "slides" / "two.json", "{}")
+        self._write(deck / "preview" / "two.png", "png")
+        self._write(deck / "preview" / "page2-old-title.png", "png")
+        self._write(deck / "preview" / "one.html", "<html></html>")
+        detail = decks.deck_detail("20260101-slug")
+        assert detail is not None
+        self.assertIsNone(detail["slides"][0]["previewUrl"])
+        self.assertEqual(
+            detail["slides"][1]["previewUrl"], "preview/20260101-slug/preview/two.png"
+        )
+
     def test_spec_tabs_and_updated_timestamps(self) -> None:
         deck = self._deck("20260101-specs")
         self._write(deck / "specs" / "brief.md", "b")

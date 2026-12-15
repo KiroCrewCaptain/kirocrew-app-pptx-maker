@@ -214,7 +214,7 @@ def _spawn(argv: list[str], *, cwd: str, timeout: int) -> EngineResult:
     # uv's network access is unaffected.
     # No preview-tool PATH is injected here on purpose: these children run only the
     # metadata snippets and the icon scripts. `pdftoppm`/`soffice` are shelled out to
-    # from `skill/sdpm/api.py` inside the engine's MCP server, which kiro-cli spawns
+    # from `sdpm/sdpm/api.py` inside the engine's MCP server, which kiro-cli spawns
     # from the rendered agent config — so the managed tool dir belongs on THAT
     # process's PATH (`provision.mcp_tools_path`), and putting it here would only
     # look like a fix.
@@ -254,7 +254,7 @@ def venv_fingerprint(root: Path) -> str | None:
 
     Filesystem reads only, so the status poll can afford it.
     """
-    cfg = root / "mcp-local" / ".venv" / "pyvenv.cfg"
+    cfg = paths.venv_dir(root) / "pyvenv.cfg"
     try:
         text = cfg.read_bytes()
     except OSError:
