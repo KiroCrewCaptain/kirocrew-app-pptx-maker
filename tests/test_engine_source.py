@@ -44,7 +44,7 @@ def _tar_bytes(entries: list[tarfile.TarInfo], payloads: dict[str, bytes]) -> by
     return buf.getvalue()
 
 
-#: The ``mcp-local/uv.lock`` every tree built here carries.
+#: The root ``uv.lock`` (the engine's one workspace lock) every tree built here carries.
 _LOCK = b'version = 1\n[[package]]\nname = "mcp"\nversion = "1.26.0"\n'
 
 
@@ -57,27 +57,25 @@ def _pin_the_test_lock(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _write_lock(root: Path, data: bytes = _LOCK) -> None:
-    (root / "mcp-local").mkdir(parents=True, exist_ok=True)
-    (root / "mcp-local" / "uv.lock").write_bytes(data)
+    (root / "servers" / "local").mkdir(parents=True, exist_ok=True)
+    (root / "uv.lock").write_bytes(data)
 
 
 def _benign_engine_tar(wrapper_name: str = "repo-abc123") -> bytes:
-    """A tarball shaped like the real one: one wrapper dir containing mcp-local."""
+    """A tarball shaped like the real one: one wrapper dir holding the uv workspace
+    (its root ``uv.lock``) and the ``servers/local`` member the agents run."""
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w:gz") as tar:
-        wrapper = tarfile.TarInfo(wrapper_name)
-        wrapper.type = tarfile.DIRTYPE
-        wrapper.mode = 0o755
-        tar.addfile(wrapper)
-        mcp = tarfile.TarInfo(f"{wrapper_name}/mcp-local")
-        mcp.type = tarfile.DIRTYPE
-        mcp.mode = 0o755
-        tar.addfile(mcp)
+        for name in (wrapper_name, f"{wrapper_name}/servers", f"{wrapper_name}/servers/local"):
+            folder = tarfile.TarInfo(name)
+            folder.type = tarfile.DIRTYPE
+            folder.mode = 0o755
+            tar.addfile(folder)
         for name, payload in (
-            ("pyproject.toml", b"[project]\nname = 'sdpm-mcp-local'\n"),
+            ("servers/local/pyproject.toml", b"[project]\nname = 'sdpm-mcp-local'\n"),
             ("uv.lock", _LOCK),
         ):
-            f = tarfile.TarInfo(f"{wrapper_name}/mcp-local/{name}")
+            f = tarfile.TarInfo(f"{wrapper_name}/{name}")
             f.size = len(payload)
             f.mode = 0o644
             tar.addfile(f, io.BytesIO(payload))
@@ -403,7 +401,7 @@ class TestSafeExtraction:
         dest = tmp_path / "unpack"
         dest.mkdir()
         engine_source._extract_tar(archive, dest)
-        assert (dest / "repo-abc123" / "mcp-local" / "pyproject.toml").is_file()
+        assert (dest / "repo-abc123" / "servers" / "local" / "pyproject.toml").is_file()
 
     def test_the_python_310_leg_applies_the_same_filter(self, tmp_path: Path):
         """`filter=` does not exist on Python 3.10, which this project supports —
@@ -592,7 +590,7 @@ class TestInstallEngine:
         log: list[str] = []
         with self._patch_fetch(_benign_engine_tar()):
             assert engine_source.install_engine(root, log) is True
-        assert (root / "mcp-local" / "pyproject.toml").is_file()
+        assert (root / "servers" / "local" / "pyproject.toml").is_file()
         assert engine_source.is_installed(root) is True
         assert any(engine_source.ENGINE_TAG in line for line in log)
 
@@ -606,15 +604,15 @@ class TestInstallEngine:
             seen.append(staged)
             assert staged == work / "src"
             assert not (work / "unpacked" / wrapper).exists()
-            assert (staged / "mcp-local" / "uv.lock").read_bytes() == _LOCK
+            assert (staged / "uv.lock").read_bytes() == _LOCK
             assert not root.exists(), "validation must precede the swap"
-            (staged / "mcp-local" / "build-complete").write_bytes(b"built")
+            (staged / "servers" / "local" / "build-complete").write_bytes(b"built")
             return True
 
         def finalize(final: Path) -> bool:
             seen.append(final)
             assert final == root
-            assert (final / "mcp-local" / "build-complete").read_bytes() == b"built"
+            assert (final / "servers" / "local" / "build-complete").read_bytes() == b"built"
             return True
 
         with self._patch_fetch(_benign_engine_tar(wrapper)):
@@ -624,7 +622,8 @@ class TestInstallEngine:
         assert not seen[0].exists()
         assert engine_source.is_installed(root)
         assert {p.name for p in root.iterdir()} == {
-            "mcp-local",
+            "servers",
+            "uv.lock",
             engine_source.SOURCE_MARKER_FILENAME,
         }
         assert not work.exists()
@@ -711,7 +710,7 @@ class TestInstallEngine:
         def failing_build(staged: Path) -> bool:
             seen.append(staged)
             assert staged == root.parent / f".engine-fetch.{os.getpid()}" / "src"
-            assert (staged / "mcp-local" / "uv.lock").read_bytes() == _LOCK
+            assert (staged / "uv.lock").read_bytes() == _LOCK
             return False
 
         log: list[str] = []
@@ -730,17 +729,17 @@ class TestInstallEngine:
         root = tmp_path / "vendor" / "sdpm"
         with self._patch_fetch(_benign_engine_tar()):
             assert engine_source.install_engine(root, [], validate=lambda _p: True) is True
-        assert (root / "mcp-local" / "pyproject.toml").is_file()
+        assert (root / "servers" / "local" / "pyproject.toml").is_file()
         assert engine_source.is_installed(root) is True
 
     def test_the_wrapper_directory_is_unwrapped(self, tmp_path: Path):
         """A GitHub /archive/ tarball wraps everything in `<repo>-<sha>/`; the
-        engine is that directory's CONTENTS, or `engine_root/mcp-local` breaks."""
+        engine is that directory's CONTENTS, or `engine_root/servers/local` breaks."""
         root = tmp_path / "vendor" / "sdpm"
         with self._patch_fetch(_benign_engine_tar()):
             engine_source.install_engine(root, [])
         assert not list(root.glob("repo-abc123"))
-        assert (root / "mcp-local").is_dir()
+        assert (root / "servers" / "local").is_dir()
 
     def test_an_already_pinned_tree_is_left_alone_with_no_network_call(self, tmp_path: Path):
         """Idempotence — re-provisioning must not re-download 3MB."""
@@ -764,12 +763,12 @@ class TestInstallEngine:
 
         with self._patch_fetch(_benign_engine_tar()):
             assert engine_source.install_engine(root, []) is True
-        assert (root / "mcp-local" / "uv.lock").read_bytes() == _LOCK
+        assert (root / "uv.lock").read_bytes() == _LOCK
         assert engine_source.is_installed(root) is True
 
     def test_an_unreadable_lock_is_not_installed(self, tmp_path: Path):
         """A marker without a lock beside it is not a verified tree."""
-        (tmp_path / "mcp-local").mkdir()
+        (tmp_path / "servers" / "local").mkdir(parents=True)
         engine_source.write_source_marker(tmp_path)
         assert engine_source.is_installed(tmp_path) is False
 
@@ -798,7 +797,7 @@ class TestInstallEngine:
         assert any("rejected" in line for line in log)
         assert not (tmp_path / "escaped.txt").exists()
 
-    def test_an_archive_without_mcp_local_is_refused(self, tmp_path: Path):
+    def test_an_archive_without_the_local_server_is_refused(self, tmp_path: Path):
         """Guards against installing a tree that is not the engine at all."""
         wrong = io.BytesIO()
         with tarfile.open(fileobj=wrong, mode="w:gz") as tar:
@@ -809,7 +808,7 @@ class TestInstallEngine:
         log: list[str] = []
         with self._patch_fetch(wrong.getvalue()):
             assert engine_source.install_engine(root, log) is False
-        assert any("mcp-local" in line for line in log)
+        assert any("servers/local" in line for line in log)
         assert engine_source.is_installed(root) is False
 
     def test_a_multi_root_archive_is_refused(self, tmp_path: Path):
@@ -1120,7 +1119,7 @@ class TestSwapRollback:
                 mock.patch.object(engine_source, "_single_root", return_value=extracted), \
                 mock.patch.object(engine_source, "write_source_marker"), \
                 mock.patch.object(engine_source, "_swap_in", side_effect=swap):
-            (extracted / "mcp-local").mkdir()
+            (extracted / "servers" / "local").mkdir(parents=True)
             assert engine_source.install_engine(engine, log) is False
 
         assert not any("kept the existing one" in line for line in log), log

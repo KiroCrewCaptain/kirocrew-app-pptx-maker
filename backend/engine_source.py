@@ -64,12 +64,12 @@ ENGINE_REPO = f"https://github.com/{ENGINE_SLUG}"
 #: string cannot influence which bytes arrive. It is honest because it is only
 #: ever reported for a tree whose digest matched
 #: :data:`ENGINE_TARBALL_SHA256` — see :func:`installed_tag`.
-ENGINE_TAG = "v0.3.8"
+ENGINE_TAG = "v0.21.1"
 
 #: The exact commit the fetch requests. GitHub serves a tarball of any commit
 #: (:data:`_ARCHIVE_URL_TEMPLATE`), and a commit id is content-addressed — unlike a
 #: tag, upstream cannot move it.
-ENGINE_COMMIT = "b7c7fcf0972b33a480f1b717a3de5bc288d53742"
+ENGINE_COMMIT = "2705bf9d7c53ad6380006d5f4e0cc5b15faf0389"
 
 #: CPython version verified with this engine's locked dependencies. Review it
 #: together with the engine pin; a newer host Python may lack compatible wheels.
@@ -80,10 +80,10 @@ ENGINE_PYTHON_VERSION = (3, 12)
 #: Produced by downloading the artifact this module names and hashing it as
 #: published::
 #:
-#:     URL=https://codeload.github.com/aws-samples/sample-spec-driven-presentation-maker/tar.gz/b7c7fcf0972b33a480f1b717a3de5bc288d53742
+#:     URL=https://codeload.github.com/aws-samples/sample-spec-driven-presentation-maker/tar.gz/2705bf9d7c53ad6380006d5f4e0cc5b15faf0389
 #:     curl -s -o engine.tar.gz "$URL" && shasum -a 256 engine.tar.gz && wc -c < engine.tar.gz
 #:
-#: The download was repeated four times and the digest reproduced byte-for-byte
+#: The download was repeated three times and the digest reproduced byte-for-byte
 #: each time, which is what makes pinning a GitHub tarball viable: for a fixed
 #: commit sha the generated archive is stable (the only variable input, the pax
 #: ``comment`` header, is the commit sha itself). ``github.com``'s
@@ -94,18 +94,27 @@ ENGINE_PYTHON_VERSION = (3, 12)
 #: together, and reviewing :data:`ENGINE_PYTHON_VERSION`. Bumping the commit
 #: alone fails verification on every host, which is the intended failure mode:
 #: the digest, not the tag and not the commit, is what decides whether code runs.
-ENGINE_TARBALL_SHA256 = "ffe8e10b973cada1f6e99629ac780bde25461b432ad07943b4f15ca11c07dfe0"
+ENGINE_TARBALL_SHA256 = "3aca82fffcf2949f9f5f253916679d6315c0e90e2e4c74406aaed75c8acebd62"
 
 #: The exact length of that archive in bytes, from the same download. The verified
 #: download installs nothing whose length differs, so a truncated transfer or an
 #: error page is refused before its digest is even compared.
-ENGINE_TARBALL_SIZE = 3_159_833
+ENGINE_TARBALL_SIZE = 19_668_118
 
-#: sha256 of ``mcp-local/uv.lock`` inside that archive (see :func:`is_installed`),
-#: from the same download::
+#: The engine's one ``uv.lock``, relative to the tree root. The engine is a uv
+#: workspace (``sdpm``, ``servers/local`` and its cloud-side members), and a
+#: workspace has a single lock at its root that every member installs from.
+ENGINE_LOCK_RELPATH = "uv.lock"
+
+#: The workspace member the agents' MCP server runs from (``server_acp.py``), and
+#: the one ``uv sync`` installs. Relative to the tree root.
+ENGINE_SERVER_RELPATH = ("servers", "local")
+
+#: sha256 of :data:`ENGINE_LOCK_RELPATH` inside that archive (see
+#: :func:`is_installed`), from the same download::
 #:
-#:     tar -xzOf engine.tar.gz '*/mcp-local/uv.lock' | shasum -a 256
-ENGINE_LOCK_SHA256 = "599d5386f7d1c07683291fc7b9cbeca2b7bd39fe6bb8c800a2164283410542dc"
+#:     tar -xzOf engine.tar.gz '*-2705bf9d7c53ad6380006d5f4e0cc5b15faf0389/uv.lock' | shasum -a 256
+ENGINE_LOCK_SHA256 = "25297e87738923696212fb9bdd7f9e5147e2cf82140245512fac16daafd32adc"
 
 #: Where GitHub serves a commit's tarball itself. ``github.com``'s ``/archive/``
 #: url redirects here, to another host, and the verified download follows a
@@ -126,7 +135,7 @@ _HTTPS_SCHEME = "https"
 # ── extraction limits ───────────────────────────────────────────────────────
 
 #: Ceiling on the bytes any single archive member may expand to, and on the
-#: whole tree. The pinned tarball unpacks to ~6MB; these bound a decompression
+#: whole tree. The pinned tarball unpacks to ~31MB; these bound a decompression
 #: bomb even though the digest pin already means the archive can only be the one
 #: named above.
 _MAX_MEMBER_BYTES = 64 * 1024 * 1024
@@ -251,7 +260,7 @@ def _tar_data_filter(member: tarfile.TarInfo, dest: str) -> tarfile.TarInfo:
     Beyond the name rules, everything that is not a regular file or a directory
     is refused: a symlink or hardlink member can point out of the destination
     even when its own name looks innocent, and device/FIFO members have no
-    business in a source tarball (the pinned one has 418 files and 106 dirs and
+    business in a source tarball (the pinned one has 1224 files and 207 dirs and
     nothing else). Ownership and permission bits are dropped, matching what
     stdlib's ``data`` filter does.
     """
@@ -298,7 +307,7 @@ def _single_root(tree: Path) -> Path | None:
     A GitHub commit tarball wraps everything in
     ``<repo>-<commit>/``, and the engine is that directory's contents — so the
     wrapper is unwrapped rather than kept, which is what makes
-    ``engine_root()/mcp-local`` resolve the same way a clone did.
+    ``engine_root()/servers/local`` resolve the same way a clone did.
     """
     try:
         entries = [p for p in tree.iterdir()]
@@ -369,7 +378,7 @@ def is_installed(engine_root: Path) -> bool:
     if marker.get("commit") != ENGINE_COMMIT or marker.get("sha256") != ENGINE_TARBALL_SHA256:
         return False
     try:
-        lock = (engine_root / "mcp-local" / "uv.lock").read_bytes()
+        lock = (engine_root / ENGINE_LOCK_RELPATH).read_bytes()
     except OSError:
         return False
     return hashlib.sha256(lock).hexdigest() == ENGINE_LOCK_SHA256
@@ -438,8 +447,8 @@ def install_engine(
         if extracted is None:
             log.append("the engine archive does not contain a single source tree")
             return False
-        if not (extracted / "mcp-local").is_dir():
-            log.append("the engine archive has no mcp-local directory")
+        if not extracted.joinpath(*ENGINE_SERVER_RELPATH).is_dir():
+            log.append(f"the engine archive has no {'/'.join(ENGINE_SERVER_RELPATH)} directory")
             return False
         # Keep build paths short: GitHub's wrapper includes the repository name
         # and full commit, which can exhaust Windows' path budget in setuptools.

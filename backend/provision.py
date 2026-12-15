@@ -57,6 +57,11 @@ ENGINE_REPO = engine_source.ENGINE_REPO
 ENGINE_TAG = engine_source.ENGINE_TAG
 ENGINE_COMMIT = engine_source.ENGINE_COMMIT
 
+#: The engine's package dir (the ``sdpm-skill`` workspace member), relative to the
+#: tree root. Installed editable so its bundled data dirs resolve (see
+#: :func:`_relink_editable_skill`).
+ENGINE_SKILL_DIRNAME = "sdpm"
+
 # Timeouts (seconds). The dependency resolve is the slow leg — a cold `uv sync`
 # builds wheels for the engine's native dependencies.
 UV_SYNC_TIMEOUT = 900
@@ -326,7 +331,8 @@ def _ensure_engine(engine_root: Path, log: list[str], uv_bin: str) -> bool:
     # the staging directory, which the swap then renames and deletes. So every `sdpm`
     # import failed with ModuleNotFoundError while provisioning reported success —
     # reproduced against real `uv`, where the `.pth` held
-    # `/private/tmp/.../staged/skill/src` after the tree had moved to `.../engine`.
+    # `/private/tmp/.../staged/skill/src` after the tree had moved to `.../engine`
+    # (the engine's package dir was `skill/` then; it is `sdpm/` now).
     #
     # It is a `finalize` hook rather than a call after `install_engine` returns because
     # the swap deletes the retired tree as soon as the new one is in place — relinking
@@ -371,7 +377,7 @@ def _discard_venv(engine_root: Path, log: list[str]) -> bool:
     venv that neither runs nor rebuilds. A venv that cannot be moved is left whole,
     and ``False`` says why. The set-aside copy is removed best effort.
     """
-    venv = engine_root / "mcp-local" / ".venv"
+    venv = paths.venv_dir(engine_root)
     if not venv.exists():
         return True
     log.append("moving the engine environment aside so it can be rebuilt…")
@@ -397,9 +403,16 @@ def _ensure_venv(engine_root: Path, log: list[str], uv_bin: str) -> bool:
     the venv's scripts dir (it does not under an installed launchd/systemd
     service, and there is no scripts dir at all in the frozen DMG bundle).
     """
-    mcp_dir = engine_root / "mcp-local"
+    # The engine is a uv workspace: `--project servers/local` installs that member's
+    # dependencies (and the `sdpm` member it names) from the workspace's one lock into
+    # the workspace's `.venv` at the tree root, which is where `paths.venv_dir` and the
+    # agents' `uv run --directory servers/local` both find it.
+    mcp_dir = engine_root.joinpath(*engine_source.ENGINE_SERVER_RELPATH)
     if not mcp_dir.is_dir():
-        log.append("the engine checkout has no mcp-local directory")
+        log.append(
+            f"the engine checkout has no {'/'.join(engine_source.ENGINE_SERVER_RELPATH)} "
+            "directory"
+        )
         return False
     log.append("resolving engine dependencies…")
     # Reuse the desktop's compatible bundled interpreter by path. A development
@@ -423,7 +436,7 @@ def _ensure_venv(engine_root: Path, log: list[str], uv_bin: str) -> bool:
 
 
 def _relink_editable_skill(engine_root: Path, log: list[str], uv_bin: str) -> bool:
-    """Install the engine's ``skill`` package EDITABLE against *engine_root*.
+    """Install the engine's ``sdpm`` package (``sdpm-skill``) EDITABLE against *engine_root*.
 
     A normal install copies only the Python package into site-packages and drops its
     sibling data dirs (bundled templates and example styles), which the engine resolves
@@ -450,7 +463,7 @@ def _relink_editable_skill(engine_root: Path, log: list[str], uv_bin: str) -> bo
             "--python",
             str(python),
             "--editable",
-            str(engine_root / "skill"),
+            str(engine_root / ENGINE_SKILL_DIRNAME),
         ],
         cwd=str(engine_root),
         timeout=UV_INSTALL_TIMEOUT,

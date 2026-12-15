@@ -1,11 +1,16 @@
 """The icon packs: pinned archives, the engine's own scripts, and a safe replace.
 
-``tests/fixtures/engine-scripts/`` holds the engine's two icon scripts byte for byte
-as they are at the pinned engine commit (MIT-0, see ATTRIBUTION.md), so the fixed
-snippets that feed them a verified local archive are run against the real scripts
-here, through the same sandboxed-run seam as in the gateway (the fake host runs the
-argv unwrapped). An engine bump that changes either script must update the fixture,
-and this test then says whether the snippets still fit.
+``tests/fixtures/engine-scripts/`` holds, byte for byte as they are at the pinned
+engine commit (MIT-0, see ATTRIBUTION.md), the engine's two icon scripts
+(``scripts/``) and the installer they wrap (``sdpm/knowledge/assets/download.py``,
+with the two package ``__init__`` files on its import path). The two modules the
+installer imports and does not need here, ``sdpm.config`` and the
+``sdpm.knowledge.assets`` package itself, are stand-ins written for these tests
+(``tests/fixtures/engine-stubs/``). So the fixed snippets that feed the installer a
+verified local archive are run against the real scripts here, through the same
+sandboxed-run seam as in the gateway (the fake host runs the argv unwrapped). An
+engine bump that changes any of those files must update the fixture, and this test
+then says whether the snippets still fit.
 
 The replace is the #42577 class: the previous pack is set aside, the new one renamed
 in, and only then is the set-aside copy removed, so a file another program holds open
@@ -17,7 +22,6 @@ from __future__ import annotations
 import hashlib
 import io
 import json
-import locale
 import shutil
 import sys
 import tarfile
@@ -30,21 +34,35 @@ import pytest
 from backend import _host, engine, icon_packs, paths
 from fakehost import SandboxUnavailableError as HostRefusal
 
-FIXTURE_SCRIPTS = Path(__file__).resolve().parent / "fixtures" / "engine-scripts"
+FIXTURE_ENGINE = Path(__file__).resolve().parent / "fixtures" / "engine-scripts"
+FIXTURE_STUBS = Path(__file__).resolve().parent / "fixtures" / "engine-stubs"
 
-#: The two scripts' digests at the pinned engine commit; a change is an engine bump.
+#: The fixture files' digests at the pinned engine commit, paths relative to the
+#: engine's ``sdpm/`` package dir; a change is an engine bump.
 _FIXTURE_DIGESTS = {
-    "download_aws_icons.py": "ec144f6864cc9e4ef37b17e639391aa9d273ba275c0962ba0a59f56e710dbd5f",
-    "download_material_icons.py": "06354873a71b780ee57f4fc1cab927e14f624dc174a814c21cdc98637c9609fb",
+    "scripts/download_aws_icons.py": (
+        "be51cff26cf8482760c3b15728b09802024bf076dce9ba9eb1baba0278567d16"
+    ),
+    "scripts/download_material_icons.py": (
+        "237dfe23df158ebe763bbc6bc37ff4c6e8208cbc5fd45690bf18a36666b3ac4a"
+    ),
+    "sdpm/__init__.py": "2aeedf276bd1bea1627f10d83d6f1922a58d07d0f15121ef0b19b0edbe85a44b",
+    "sdpm/knowledge/__init__.py": (
+        "3e26d6d0441ce012262c485eaa66819516b5ce79520361c28fdd2cba3771cf9b"
+    ),
+    "sdpm/knowledge/assets/download.py": (
+        "9ce4516537ecf23255fdee27bd0272c8cf3a32de817158a09fbcae7a4ff45034"
+    ),
 }
 
 
 @pytest.fixture
 def engine_tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """An engine skill tree holding the real icon scripts, run by this interpreter."""
-    skill = tmp_path / "engine" / "skill"
-    shutil.copytree(FIXTURE_SCRIPTS, skill / "scripts")
-    mcp = tmp_path / "engine" / "mcp-local"
+    """An engine ``sdpm/`` package dir holding the real icon scripts, run by this interpreter."""
+    skill = tmp_path / "engine" / "sdpm"
+    shutil.copytree(FIXTURE_ENGINE, skill)
+    shutil.copytree(FIXTURE_STUBS, skill, dirs_exist_ok=True)
+    mcp = tmp_path / "engine" / "servers" / "local"
     mcp.mkdir(parents=True)
     monkeypatch.setattr(paths, "engine_skill_dir", lambda: skill)
     monkeypatch.setattr(paths, "engine_mcp_dir", lambda: mcp)
@@ -53,13 +71,8 @@ def engine_tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 def _manifest(pack: Path) -> dict:
-    """The pack's manifest, read as the engine reads it: in the default encoding.
-
-    The engine's script writes it with a bare ``open(path, "w")`` and the engine's
-    asset loader reads it with a bare ``open(path)``, so both use the locale's
-    encoding (cp1252 on a Windows runner, where its em dash is byte 0x97).
-    """
-    with open(pack / "manifest.json", encoding=locale.getpreferredencoding(False)) as handle:
+    """The pack's manifest, read in UTF-8, the encoding the engine's installer writes it in."""
+    with open(pack / "manifest.json", encoding="utf-8") as handle:
         return json.load(handle)
 
 
@@ -108,9 +121,19 @@ class TestTheEnginesScripts:
     def test_the_fixtures_are_the_pinned_engines_scripts(self) -> None:
         # Compared with LF line endings: a Windows checkout may write CRLF, and the
         # tree cannot carry a `.gitattributes` (adoption refuses one at the root).
+        shipped = sorted(
+            p.relative_to(FIXTURE_ENGINE).as_posix() for p in FIXTURE_ENGINE.rglob("*.py")
+        )
+        assert shipped == sorted(_FIXTURE_DIGESTS)
         for name, digest in _FIXTURE_DIGESTS.items():
-            data = (FIXTURE_SCRIPTS / name).read_bytes().replace(b"\r\n", b"\n")
-            assert hashlib.sha256(data).hexdigest() == digest
+            data = (FIXTURE_ENGINE / name).read_bytes().replace(b"\r\n", b"\n")
+            assert hashlib.sha256(data).hexdigest() == digest, name
+
+    def test_the_stand_ins_replace_only_what_the_installer_does_not_need(self) -> None:
+        """No engine file is both a fixture and a stand-in, so a stub never hides one."""
+        stubs = {p.relative_to(FIXTURE_STUBS).as_posix() for p in FIXTURE_STUBS.rglob("*.py")}
+        assert stubs == {"sdpm/config.py", "sdpm/knowledge/assets/__init__.py"}
+        assert not stubs & set(_FIXTURE_DIGESTS)
 
     def test_the_aws_pack_is_built_by_the_engines_script_from_the_local_zip(
         self, engine_tree: Path, tmp_path: Path, fake_host
@@ -164,12 +187,13 @@ class TestTheEnginesScripts:
     def test_the_material_stand_in_refuses_any_other_command(
         self, engine_tree: Path, tmp_path: Path
     ) -> None:
-        script = engine_tree / "scripts" / "download_material_icons.py"
-        script.write_text(
+        installer = engine_tree / "sdpm" / "knowledge" / "assets" / "download.py"
+        # The names the wrapper script imports, then an installer that runs another command.
+        installer.write_text(
             "import subprocess\n"
-            "SVG_SUBDIR = 'svg'\n"
-            "ASSETS_DIR = None\n"
-            "def main():\n"
+            "MATERIAL_CATEGORIES = MATERIAL_REPO_URL = _categorize = source_main = None\n"
+            "MATERIAL_SVG_SUBDIR = 'svg'\n"
+            "def install_assets(sources, dest=None):\n"
             "    subprocess.run(['curl', 'https://example.invalid'])\n",
             encoding="utf-8",
         )

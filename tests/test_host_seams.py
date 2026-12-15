@@ -420,7 +420,7 @@ class TestDownloadAndAudit:
             f"/tar.gz/{engine_source.ENGINE_COMMIT}"
         )
         assert call["sha256"] == engine_source.ENGINE_TARBALL_SHA256
-        assert call["size"] == engine_source.ENGINE_TARBALL_SIZE == 3_159_833
+        assert call["size"] == engine_source.ENGINE_TARBALL_SIZE == 19_668_118
 
     def test_audit_rows_go_through_the_context(self, app_ctx: FakeCtx) -> None:
         _host.audit("style_import", "ok", resources=f"brand {_FAKE_AKIA}")

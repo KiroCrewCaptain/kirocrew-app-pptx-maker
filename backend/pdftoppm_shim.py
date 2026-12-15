@@ -5,7 +5,12 @@ The presentation engine turns a deck into slide thumbnails by shelling out to
 
     pdftoppm -png -scale-to 1280 slides.pdf <dir>/page
 
-and then globbing ``page-<N>.png`` back. On a stock machine poppler is absent, so
+and then globbing ``page-<N>.png`` back. Its per-slide preview (v0.21 and later)
+renders one page at a time into a file of its own choosing::
+
+    pdftoppm -png -scale-to 1280 -f <N> -l <N> -singlefile slides.pdf <dir>/page-<N>
+
+and reads ``<dir>/page-<N>.png``. On a stock machine poppler is absent, so
 that step failed and the app reported *"poppler is not installed, so slide
 thumbnails and PDF preview are unavailable"* with no way forward — poppler is a
 system package, and installing one from a browser request is exactly what this
@@ -54,6 +59,10 @@ _EXIT_ERROR = 1
 #: than "improved" with padding.
 _OUTPUT_TEMPLATE = "{prefix}-{page}.png"
 
+#: ``-singlefile`` writes the first page of the range to ``<prefix>.png``, with no
+#: page number, which is poppler's behaviour and what the engine reads back.
+_SINGLE_FILE_TEMPLATE = "{prefix}.png"
+
 
 def _build_parser() -> argparse.ArgumentParser:
     """The subset of poppler's interface the engine relies on.
@@ -67,6 +76,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("-r", type=float, dest="resolution", default=0.0)
     parser.add_argument("-f", type=int, dest="first_page", default=0)
     parser.add_argument("-l", type=int, dest="last_page", default=0)
+    parser.add_argument("-singlefile", action="store_true", dest="single_file")
     parser.add_argument("pdf")
     # Optional so a bare `pdftoppm file.pdf` (poppler writes to stdout) is
     # rejected by us with a clear message instead of an argparse usage error.
@@ -93,7 +103,10 @@ def _render_scale(width: float, height: float, scale_to: int, resolution: float)
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Rasterize a PDF to ``<prefix>-<page>.png``. Returns a process exit code."""
+    """Rasterize a PDF to ``<prefix>-<page>.png`` (``<prefix>.png`` with ``-singlefile``).
+
+    Returns a process exit code.
+    """
     parser = _build_parser()
     try:
         args, unknown = parser.parse_known_args(argv if argv is not None else sys.argv[1:])
@@ -172,6 +185,9 @@ def main(argv: list[str] | None = None) -> int:
                 file=sys.stderr,
             )
             return _EXIT_ERROR
+        if args.single_file:
+            # Poppler converts only the first page of the range here.
+            last = first
 
         for number in range(first, last + 1):
             page = document[number - 1]
@@ -179,7 +195,8 @@ def main(argv: list[str] | None = None) -> int:
                 page.get_width(), page.get_height(), args.scale_to, args.resolution
             )
             image = page.render(scale=scale).to_pil()
-            target = Path(_OUTPUT_TEMPLATE.format(prefix=str(prefix), page=number))
+            template = _SINGLE_FILE_TEMPLATE if args.single_file else _OUTPUT_TEMPLATE
+            target = Path(template.format(prefix=str(prefix), page=number))
             image.save(target)
     except Exception as exc:  # noqa: BLE001 - a render failure must be an exit code
         print(f"pdftoppm shim: rendering failed: {exc}", file=sys.stderr)

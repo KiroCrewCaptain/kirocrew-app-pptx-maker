@@ -9,7 +9,7 @@ Material icons, ``PATH`` for LibreOffice). ``POST /setup`` now runs all of it:
    a child (``uv --version``), and the data folder's disk has room;
 2. ``engine`` — the digest-pinned engine tree and its ``uv sync --frozen`` venv
    (:func:`.provision.provision_engine`);
-3. ``verify`` — inside that venv, import ``sdpm``, ``mcp.server.fastmcp``,
+3. ``verify`` — inside that venv, import ``sdpm``, ``mcp.server.mcpserver``,
    ``pypdfium2`` and ``PIL`` and build a one-slide sample deck with the engine's
    own builder. "Ready" means THIS passed for THIS venv, not that files exist;
 4. ``pdftoppm`` — the managed rasterizer, then a real run of whichever
@@ -100,7 +100,7 @@ _VERIFY_SNIPPET = (
     "from pathlib import Path\n"
     "work, template = Path(sys.argv[1]), Path(sys.argv[2])\n"
     "import sdpm, sdpm.api\n"
-    "from mcp.server.fastmcp import FastMCP\n"
+    "from mcp.server.mcpserver import MCPServer\n"
     "import pypdfium2 as pdfium\n"
     "import PIL\n"
     "deck = work / 'sample.json'\n"
@@ -351,7 +351,12 @@ def _pdftoppm_still_done(state: dict[str, Any]) -> bool:
     if tool is None:
         return False
     managed = str(paths.preview_tools_bin())
-    return not tool.startswith(managed) or preview_tools.pdftoppm_installed()
+    # A managed launcher must also still name the CURRENT engine interpreter: an
+    # engine update can move the venv, and a launcher from before it is executable
+    # but runs nothing.
+    return not tool.startswith(managed) or (
+        preview_tools.pdftoppm_installed() and preview_tools.pdftoppm_current()
+    )
 
 
 def _step_pdftoppm(state: dict[str, Any], *, force_icons: bool) -> StepOutcome:

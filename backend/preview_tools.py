@@ -417,12 +417,44 @@ def pdftoppm_installed() -> bool:
     return True
 
 
+def _shim_path() -> Path:
+    """The bundled shim module the launcher runs, inside this app's checkout."""
+    return Path(__file__).resolve().parent / "pdftoppm_shim.py"
+
+
+def pdftoppm_current() -> bool:
+    """True when every managed launcher holds exactly what :func:`install_pdftoppm` writes now.
+
+    A launcher names the engine interpreter by absolute path, and that path moves
+    when an engine update moves the venv (``mcp-local/.venv`` became the workspace's
+    ``.venv`` at the tree root in the v0.21 layout). A launcher left from the previous
+    layout still exists and is still executable, so :func:`pdftoppm_installed` reads it
+    as ready while every run fails with "cannot execute". The setup re-runs its step
+    when this is False, and that run rewrites the launcher. Filesystem reads only.
+    """
+    python = _engine_python()
+    if python is None:
+        return False
+    data, _ = _launcher_data(python, _shim_path())
+    if data is None:
+        return False
+    for launcher in _launcher_paths():
+        try:
+            if launcher.read_bytes() != data:
+                return False
+        except OSError:
+            return False
+    return True
+
+
 def install_pdftoppm() -> tuple[bool, str]:
     """Install the managed ``pdftoppm``. Returns ``(ok, message)``.
 
     Idempotent: rewrites the launcher every time, so re-running after an engine
-    update re-points it at the current interpreter (the engine tree is replaced on
-    each version bump, but its path is stable, so this is belt-and-braces).
+    update re-points it at the current interpreter. The engine tree is replaced on
+    each version bump and the venv's path inside it can move with the engine's
+    layout, which is why the setup re-runs this when :func:`pdftoppm_current` is
+    False.
 
     BLOCKING — call through ``routes.off_loop``.
     """
@@ -430,7 +462,7 @@ def install_pdftoppm() -> tuple[bool, str]:
     if python is None:
         return False, "the presentation engine is not installed yet — install it first"
 
-    shim = Path(__file__).resolve().parent / "pdftoppm_shim.py"
+    shim = _shim_path()
     if not shim.is_file():
         # Would mean a broken package install; reported rather than written blind.
         return False, "the bundled pdftoppm shim is missing from this install"

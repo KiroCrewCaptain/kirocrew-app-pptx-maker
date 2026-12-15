@@ -97,6 +97,28 @@ class TestShimMatchesPopplerOutputNaming:
         assert pdftoppm_shim.main(["-png", str(source), str(nested)]) == 0
         assert (tmp_path / "made" / "up" / "page-1.png").is_file()
 
+    def test_singlefile_writes_the_one_page_to_the_prefix_itself(self, tmp_path: Path) -> None:
+        """The engine's per-slide preview (v0.21 and later) asks for one page at a
+        time and reads back ``<prefix>.png``, poppler's ``-singlefile`` naming."""
+        from PIL import Image
+
+        source = _make_pdf(tmp_path / "slides.pdf", pages=3)
+        out = tmp_path / "pngs"
+        out.mkdir()
+        argv = ["-png", "-scale-to", "1280", "-f", "2", "-l", "2", "-singlefile"]
+        assert pdftoppm_shim.main([*argv, str(source), str(out / "page-2")]) == 0
+        assert [p.name for p in out.iterdir()] == ["page-2.png"]
+        with Image.open(out / "page-2.png") as img:
+            assert max(img.size) == 1280
+
+    def test_singlefile_converts_only_the_first_page_of_the_range(self, tmp_path: Path) -> None:
+        """As poppler does: ``-singlefile`` over ``-f 1 -l 3`` writes page 1 alone."""
+        source = _make_pdf(tmp_path / "slides.pdf", pages=3)
+        out = tmp_path / "pngs"
+        out.mkdir()
+        assert pdftoppm_shim.main(["-png", "-singlefile", str(source), str(out / "only")]) == 0
+        assert [p.name for p in out.iterdir()] == ["only.png"]
+
 
 class TestShimRefusesRatherThanMisrender:
     """Silently ignoring a flag would hand back output that is not what was asked."""
@@ -395,6 +417,21 @@ class TestLauncherInstall:
         first = preview_tools._launcher_paths()[0].read_bytes()
         assert preview_tools.install_pdftoppm()[0]
         assert preview_tools._launcher_paths()[0].read_bytes() == first
+
+    def test_a_launcher_naming_another_interpreter_is_not_current(self, staged) -> None:
+        """An engine update can move the venv (``mcp-local/.venv`` became the workspace's
+        ``.venv`` in the v0.21 layout). The old launcher is still an executable file,
+        so it reads as installed, but it names an interpreter that is gone."""
+        _, fake_python = staged
+        assert preview_tools.pdftoppm_current() is False
+        assert preview_tools.install_pdftoppm()[0]
+        assert preview_tools.pdftoppm_current() is True
+        moved = fake_python.parent.parent / "moved" / "python"
+        with mock.patch.object(preview_tools, "_engine_python", return_value=moved):
+            assert preview_tools.pdftoppm_installed() is True
+            assert preview_tools.pdftoppm_current() is False
+            assert preview_tools.install_pdftoppm()[0]
+            assert preview_tools.pdftoppm_current() is True
 
     def test_refuses_before_the_engine_venv_exists(self, tmp_path: Path) -> None:
         """Writing a launcher pointing at a missing interpreter would fail later."""

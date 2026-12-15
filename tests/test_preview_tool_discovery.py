@@ -154,9 +154,9 @@ def test_the_rendered_engine_path_reaches_the_install_root(
 ):
     """The half that makes previews actually work.
 
-    ``skill/sdpm/api.py`` resolves ``soffice`` by name inside the MCP server kiro-cli
-    spawns, so the install root has to be in the ``PATH`` rendered into the agent
-    configs. Position is asserted, not just membership: after the inherited ``PATH``
+    ``sdpm/sdpm/engine/preview/environment.py`` resolves ``soffice`` by name inside
+    the MCP server kiro-cli spawns, so the install root has to be in the ``PATH``
+    rendered into the agent configs. Position is asserted, not just membership: after the inherited ``PATH``
     so nothing resolvable by name is shadowed, before the managed dir so a real tool
     still beats the shim.
     """

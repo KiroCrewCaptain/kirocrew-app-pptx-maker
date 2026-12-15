@@ -56,8 +56,8 @@ def _running(argv: list[str]):
 def _verified_tree(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """What a verified install leaves: the source marker and the pinned lock."""
     lock = b"version = 1\n"
-    (root / "mcp-local").mkdir(parents=True)
-    (root / "mcp-local" / "uv.lock").write_bytes(lock)
+    (root / "servers" / "local").mkdir(parents=True)
+    (root / "uv.lock").write_bytes(lock)
     monkeypatch.setattr(
         engine_source, "ENGINE_LOCK_SHA256", hashlib.sha256(lock).hexdigest(), raising=False
     )
@@ -145,7 +145,7 @@ def _venv(root: Path, base: Path) -> Path:
     python.parent.mkdir(parents=True, exist_ok=True)
     python.write_text("#!/bin/sh", encoding="utf-8")
     base.mkdir(parents=True, exist_ok=True)
-    (root / "mcp-local" / ".venv" / "pyvenv.cfg").write_text(
+    (root / ".venv" / "pyvenv.cfg").write_text(
         f"home = {base}\nimplementation = CPython\nversion_info = 3.12.16\n", encoding="utf-8"
     )
     return python
